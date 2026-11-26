@@ -22,7 +22,7 @@ import { currentEditingPath } from './current-editing-path.ts'
 import { checkedFiles, toolsNotice } from './checked-files.ts'
 import { fallbackT } from './locales.ts'
 import { createReferenceApplier, type InputShellFace } from './composer-references.ts'
-import type { MarkdownTurnReaders } from './markdown-turn-sources.ts'
+import { createMarkdownTurnReaders, type MarkdownTurnReaders } from './markdown-turn-sources.ts'
 import {
   DIRECTORY_MENU_KIND, FILE_MENU_KIND, type ContextMenusLike, type WorkspaceFileTarget,
 } from './file-tree-menu.ts'
@@ -49,10 +49,10 @@ interface TabInfoShape {
 export interface SidebarFilesBodyProps {
   /** 框架注入的 tab 读取器（keyed slot 以 tabInfo 钩子注入）。 */
   readonly useTabInfo: () => TabInfoShape
-  /** 列目录与读整篇要用的 remote。 */
-  readonly remote: () => unknown
-  /** 发送 / 新建会话 / 在本机显示要用的 readers。 */
-  readonly readers: MarkdownTurnReaders
+  /** 列目录与读整篇要用的 remote（由注册闭包注入，不依赖宿主 bodyProps）。 */
+  readonly remote?: () => unknown
+  /** 发送 / 新建会话 / 在本机显示要用的 readers（由注册闭包注入）。 */
+  readonly readers?: MarkdownTurnReaders
   /** 勾选 → 输入框引用要用的宿主输入外壳；缺席退回 execCommand。 */
   readonly shellOf?: (sessionId: string) => InputShellFace | undefined
   /** 右键菜单要用的宿主右键菜单服务；缺席则右键不弹菜单。 */
@@ -83,6 +83,11 @@ export function parseFileAddress(address: string): { sessionId: string; path: st
  * 点文件行 = 打开会话区编辑卡（不是开预览）；多选框勾上把 `@路径` 写进输入框；
  * 行尾悬浮「编辑」钮 = 同一份打开编辑卡通道；右键菜单复用会话区树同一套
  * （`contextMenus` 服务 + `openFileMenu`，复制路径 / 在本机显示）。
+ *
+ * `remote` / `readers` 由注册闭包注入（与会话区树同一份 `ctx.get('remote')`），
+ * 不依赖宿主 keyed slot 的 `ownerProps`——宿主 `renderSlot(seat, {}, ...)` 的
+ * 第二个参数是空对象，`remote` 不在其中（2026-11-26 现场：右侧栏树报「无法读取
+ * 工作区文件列表」）。
  */
 export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   const { tab } = props.useTabInfo()
@@ -95,9 +100,13 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   const currentPath = useSyncExternalStore(currentEditingPath.subscribe,
     () => sessionId === '' ? undefined : currentEditingPath.get(sessionId),
     () => sessionId === '' ? undefined : currentEditingPath.get(sessionId))
-  const face: WorkspaceOpenFace = { remote: props.remote, readers: props.readers }
+  const remote = props.remote
+  const readers = props.readers
+  const face: WorkspaceOpenFace | undefined = remote !== undefined && readers !== undefined
+    ? { remote, readers }
+    : undefined
   const openEdit = (target: string): void => {
-    if (sessionId === '') return
+    if (sessionId === '' || face === undefined) return
     openWorkspaceFileForEdit(face, sessionId, target)
   }
   // 右键菜单：与会话区树同一套（复制路径 / 在本机显示）。菜单由宿主渲染，
@@ -124,10 +133,12 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
       return document.execCommand('insertText', false, text)
     },
   })
-  if (sessionId === '') return createElement('p', { role: 'alert' }, fallbackT('sidebarFiles.failed'))
+  if (sessionId === '' || remote === undefined || readers === undefined) {
+    return createElement('p', { role: 'alert' }, fallbackT('sidebarFiles.failed'))
+  }
   return createElement(LazyFileTree, {
     sessionId,
-    remote: props.remote,
+    remote,
     t: fallbackT,
     currentPath,
     rootPath: props.sessionRootOf(sessionId),
@@ -146,7 +157,7 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
         toolsNotice.clear(id)
       },
       onEdit: openEdit,
-      statSize: (id: string, target: string) => props.readers.statSize(id, target),
+      statSize: (id: string, target: string) => readers.statSize(id, target),
       onBlockedOpen: (id: string, target: string, sizeBytes: number) => {
         toolsNotice.set(id, `文件 ${target.split('/').at(-1)}（${(sizeBytes / 1048576).toFixed(1)} MB）超过预览上限，已阻止打开；请在编辑器中查看或勾选后引用。`)
       },
@@ -177,23 +188,30 @@ export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
   const fallbackLog = { info: (): void => { /* 无 logger */ }, warn: (m: string): void => { console.warn(`[${name}] ${m}`) } }
   const log = ctx.logger !== undefined ? ctx.logger('sidebar-files-tab') : fallbackLog
   const effect = ctx.effect as (callback: () => unknown, label?: string) => (() => void)
+  // remote / readers 由插件根 ctx 提供（与会话区树同一份），不依赖宿主 keyed slot
+  // 的 ownerProps——宿主 renderSlot(seat, {}, ...) 的第二个参数是空对象，
+  // workspaceFiles 不在其中（2026-11-26 现场：右侧栏树报「无法读取工作区文件列表」）。
+  const remote = (): unknown => ctx.get('remote')
+  const readers = createMarkdownTurnReaders(remote)
   try {
     // 正文：以本插件 id 为 key 的 keyed slot（宿主按生效定义的 id 分发正文）。
-    // 正文拿 contextMenus（右键菜单服务）与 sessions（取会话工作目录，拼绝对路径），
-    // 与会话区树同一套右键菜单动作。
+    // remote / readers 由闭包注入；contextMenus / sessionRootOf 也从 ctx 取。
     slots.inject('sidebar.right.pane.tab', () => slots.register(
       { name: 'sidebar.right.pane.tab', key: SIDEBAR_FILES_TAB_ID },
-      (bodyProps: { useTabInfo: () => TabInfoShape; remote: () => unknown; readers: MarkdownTurnReaders; shellOf?: (id: string) => InputShellFace | undefined }) => createElement(SidebarFilesBody, {
-        ...bodyProps,
-        contextMenus: ctx.get('contextMenus') as ContextMenusLike | undefined,
-        sessionRootOf: (sessionId: string): string | undefined => {
-          try {
-            const sessions = ctx.get('sessions') as { get?: (id: string) => { header?: { cwd?: string } } | undefined } | undefined
-            const cwd = sessions?.get?.(sessionId)?.header?.cwd
-            return typeof cwd === 'string' && cwd !== '' ? cwd : undefined
-          } catch { return undefined }
-        },
-      }),
+      (bodyProps: { useTabInfo: () => TabInfoShape; shellOf?: (id: string) => InputShellFace | undefined }) =>
+        createElement(SidebarFilesBody, {
+          ...bodyProps,
+          remote,
+          readers,
+          contextMenus: ctx.get('contextMenus') as ContextMenusLike | undefined,
+          sessionRootOf: (sessionId: string): string | undefined => {
+            try {
+              const sessions = ctx.get('sessions') as { get?: (id: string) => { header?: { cwd?: string } } | undefined } | undefined
+              const cwd = sessions?.get?.(sessionId)?.header?.cwd
+              return typeof cwd === 'string' && cwd !== '' ? cwd : undefined
+            } catch { return undefined }
+          },
+        }),
     ))
   } catch (error: unknown) {
     log.warn(`sidebar files tab body: 注册失败——${error instanceof Error ? error.message : String(error)}`)
