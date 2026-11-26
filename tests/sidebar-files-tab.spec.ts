@@ -397,3 +397,106 @@ describe('当前编辑路径（测试点 4）', () => {
     currentEditingPath.set('sB', undefined)
   })
 })
+
+describe('guide 入口回退当前会话（回归：sidebar://files 不带 sessionId）', () => {
+  it('地址是 sidebar://files（guide 入口）→ 用 currentSession 的会话 id 列目录，不报失败', async () => {
+    const list = vi.fn(async () => ({
+      ok: true,
+      value: {
+        entries: [
+          { name: 'src', type: 'directory' },
+          { name: 'main.ts', type: 'file', size: 10 },
+        ],
+        truncated: false,
+      },
+    }))
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: 'sidebar://files' },   // guide 入口：不带 sessionId
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: () => ({ workspaceFiles: { list } }),
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        sessionRootOf: () => '/root',
+        currentSession: { get: () => 'sess-front', subscribe: () => () => {} },
+      }))
+    })
+    await flush()
+    // 不报失败提示。
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    // list 以当前前台会话 id 与根目录 '.' 调用。
+    expect(list).toHaveBeenCalledWith('sess-front', '.')
+    // 目录条目画出。
+    expect(container.querySelector('[data-files-path="main.ts"]')).not.toBeNull()
+  })
+
+  it('地址带 sessionId 时优先用地址里的，不被当前会话覆盖', async () => {
+    const list = vi.fn(async () => ({
+      ok: true,
+      value: { entries: [{ name: 'main.ts', type: 'file', size: 10 }], truncated: false },
+    }))
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: 'dsh-resource://file/session/s2/src/main.ts' },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: () => ({ workspaceFiles: { list } }),
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        sessionRootOf: () => '/root',
+        currentSession: { get: () => 'sess-front', subscribe: () => () => {} },
+      }))
+    })
+    await flush()
+    // 用地址里的 s2，不是当前会话 sess-front。
+    expect(list).toHaveBeenCalledWith('s2', '.')
+  })
+
+  it('地址不带 sessionId 且 currentSession 也拿不到 → 报失败提示', async () => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: 'sidebar://files' },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: remoteWithListing,
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        sessionRootOf: () => '/root',
+        // 不提供 currentSession。
+      }))
+    })
+    await flush()
+    expect(container.querySelector('[role="alert"]')).not.toBeNull()
+  })
+})

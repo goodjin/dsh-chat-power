@@ -59,6 +59,14 @@ export interface SidebarFilesBodyProps {
   readonly contextMenus?: ContextMenusLike
   /** 会话工作目录（根路径显示用）。 */
   readonly sessionRootOf: (sessionId: string) => string | undefined
+  /**
+   * 当前前台会话（由注册闭包注入，订阅 uiSession 实时取）。
+   *
+   * guide 入口（+ 号菜单「文件」）打开的 tab 地址是 `sidebar://files`（页面地址），
+   * 不带 sessionId；这条路的语义是「给当前前台会话打开文件树」，所以正文回退到
+   * 当前前台会话。地址里带 sessionId 的是「点文件链接打开」那条路，优先用地址里的。
+   */
+  readonly currentSession?: { get: () => string | undefined; subscribe: (listener: () => void) => () => void }
 }
 
 /**
@@ -78,6 +86,20 @@ export function parseFileAddress(address: string): { sessionId: string; path: st
 }
 
 /**
+ * 订阅当前前台会话 id，切会话自动重渲染。
+ *
+ * 与 conversation-tools 的 `useSyncExternalStore(ctx.get('uiSession').adapter.current.subscribe, currentId, currentId)`
+ * 同款——`currentSession` 由注册闭包捕获 `ctx.get('uiSession')` 后提供 get/subscribe。
+ *
+ * @param currentSession - 取当前前台会话的面（闭包注入）；缺席返回 undefined。
+ * @returns 当前前台会话 id；拿不到为 undefined。
+ */
+function useCurrentSessionId(currentSession: { get: () => string | undefined; subscribe: (listener: () => void) => () => void } | undefined): string | undefined {
+  if (currentSession === undefined) return undefined
+  return useSyncExternalStore(currentSession.subscribe, currentSession.get, currentSession.get)
+}
+
+/**
  * 右侧栏 files tab 正文：一棵懒加载文件树。
  *
  * 点文件行 = 打开会话区编辑卡（不是开预览）；多选框勾上把 `@路径` 写进输入框；
@@ -88,12 +110,20 @@ export function parseFileAddress(address: string): { sessionId: string; path: st
  * 不依赖宿主 keyed slot 的 `ownerProps`——宿主 `renderSlot(seat, {}, ...)` 的
  * 第二个参数是空对象，`remote` 不在其中（2026-11-26 现场：右侧栏树报「无法读取
  * 工作区文件列表」）。
+ *
+ * sessionId 两个来源：地址里带（点文件链接 `dsh-resource://file/session/<sid>/...`）
+ * 优先用地址里的；guide 入口（`sidebar://files` 不带 sessionId）回退到当前前台
+ * 会话，订阅 `uiSession.adapter.current` 实时取（切会话自动重渲染，与
+ * conversation-tools 同款）。
  */
 export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   const { tab } = props.useTabInfo()
   const address = tab.navigation.address
   const parsed = parseFileAddress(address)
-  const sessionId = parsed?.sessionId ?? ''
+  // 地址里带 sessionId 就用地址里的（点文件链接那条路）；guide 入口的
+  // `sidebar://files` 解析不出 → 回退到当前前台会话（订阅 uiSession 实时取）。
+  const currentSessionId = useCurrentSessionId(props.currentSession)
+  const sessionId = parsed?.sessionId ?? currentSessionId ?? ''
   const path = parsed?.path ?? ''
   // 当前编辑文件：与会话区树共用同一份真相源（composer-edit-state 按会话持有），
   // 改一边另一边跟着变。
@@ -193,6 +223,21 @@ export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
   // workspaceFiles 不在其中（2026-11-26 现场：右侧栏树报「无法读取工作区文件列表」）。
   const remote = (): unknown => ctx.get('remote')
   const readers = createMarkdownTurnReaders(remote)
+  // 当前前台会话：guide 入口（sidebar://files 不带 sessionId）回退到它。
+  // 与 conversation-tools currentId 同款，但订阅随渲染实时走（切会话自动重渲染）。
+  const currentSession = ((): { get: () => string | undefined; subscribe: (listener: () => void) => () => void } | undefined => {
+    try {
+      const ui = ctx.get('uiSession') as
+        | { adapter?: { current?: { getSnapshot: () => { key?: string }; subscribe: (l: () => void) => () => void } } }
+        | undefined
+      const current = ui?.adapter?.current
+      if (current === undefined || typeof current.subscribe !== 'function' || typeof current.getSnapshot !== 'function') return undefined
+      return {
+        get: () => current.getSnapshot().key,
+        subscribe: listener => current.subscribe(listener),
+      }
+    } catch { return undefined }
+  })()
   try {
     // 正文：以本插件 id 为 key 的 keyed slot（宿主按生效定义的 id 分发正文）。
     // remote / readers 由闭包注入；contextMenus / sessionRootOf 也从 ctx 取。
@@ -203,6 +248,7 @@ export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
           ...bodyProps,
           remote,
           readers,
+          currentSession,
           contextMenus: ctx.get('contextMenus') as ContextMenusLike | undefined,
           sessionRootOf: (sessionId: string): string | undefined => {
             try {
