@@ -9,7 +9,7 @@ import { createToolMessageHider, isToolMessageNode, mountToolBody, toolHiddenNod
 import { createConversationScrollKeeper, type ConversationScrollKeeper } from './tools-scroll.ts'
 import { attachFilesTreeAugment, hasHistoryForPhase, type AugmentHandlers } from './file-tree-augment.tsx'
 import { LazyFileTree } from './file-tree-lazy.tsx'
-import { currentFilePath } from './file-tree-current.ts'
+import { currentEditingPath } from './current-editing-path.ts'
 import {
   DIRECTORY_MENU_KIND, FILE_MENU_KIND, registerWorkspaceFileMenu,
   type ContextMenusLike, type WorkspaceFileTarget,
@@ -18,7 +18,7 @@ import { copyTextToClipboard } from './send-actions.ts'
 import { registerPromptView } from './prompt-view.tsx'
 import { checkedFiles, toolsNotice } from './checked-files.ts'
 import { createReferenceApplier } from './composer-references.ts'
-import { readEntireWorkspaceText } from './workspace-text.ts'
+import { openWorkspaceFileForEdit } from './workspace-open.ts'
 import { openComposerEdit } from './composer-edit-state.ts'
 import { saveWorkspaceText } from './workspace-save.ts'
 import { startSendWatch, USER_NODE_SELECTOR } from './send-watch.ts'
@@ -80,37 +80,10 @@ export function registerConversationTools(ctx: any) {
       return document.execCommand('insertText', false, text)
     },
   })
-  // 文件行编辑：读整篇（5 MB / 20000 行上限）→ 打开本机文件卡编辑标签。
-  const openWorkspaceEditor = (sessionId: string, path: string): void => {
-    const controller = new AbortController()
-    void readEntireWorkspaceText(sessionId, path,
-      offset => readers.readPage(sessionId, path, offset, controller.signal),
-      controller.signal,
-    ).then(text => {
-      const name = path.split('/').at(-1) ?? path
-      if (!openComposerEdit({ sessionId, title: name, text,
-        send: async (body, target) => {
-          const destination = target === 'new' ? await readers.createSession({ inheritCwdFrom: sessionId }) : sessionId
-          await readers.sendToSession(destination, `${fallbackT('markdownTurn.localFileHeader', { name })}\n\n${body}`)
-        },
-        save: body => saveWorkspaceText(sessionId, path, body),
-        reveal: () => readers.revealFile(sessionId, path),
-      })) { toolsNotice.set(sessionId, '请先完成当前编辑'); return }
-      toolsNotice.clear(sessionId)
-    }).catch(error => {
-      toolsNotice.set(sessionId, `读取失败：${String(error)}`)
-    })
-  }
-  // 回答块文件链接的落点：先开**文档预览**标签（text）——与右侧栏的文档预览同一份
-  // 渲染，只是落点换到会话区；私有预览起不来（资源服务缺席等）再退回编辑标签（local）。
-  const openAnswerFile = (sessionId: string, path: string): void => {
-    try {
-      adapter.openResource(sessionId, sessionFileAddressOf(sessionId, path))
-    } catch (error) {
-      console.warn(`[chat-power] 回答文件链接：文档预览打不开，退回编辑标签——${String(error)}`)
-      openWorkspaceEditor(sessionId, path)
-    }
-  }
+  // 文件行编辑（与右侧栏 files tab 共用同一条落点通道）：
+  // 读整篇 → 打开本机文件卡编辑标签。实现在 workspace-open.ts。
+  const openWorkspaceEditor = (sessionId: string, path: string): void =>
+    openWorkspaceFileForEdit({ remote: () => ctx.get('remote'), readers }, sessionId, path)
   // 会话的工作目录（根路径显示用）：会话头的 cwd，缺席时退回沙箱根。
   const sessionRootPath = (sessionId: string): string | undefined => {
     try {
@@ -159,6 +132,8 @@ export function registerConversationTools(ctx: any) {
     const id = props.sessionId as string
     const s = useSyncExternalStore(toolsState.subscribe, () => toolsState.get(id), () => toolsState.get(id))
     const notice = useSyncExternalStore(toolsNotice.subscribe, () => toolsNotice.get(id), () => toolsNotice.get(id))
+    // 当前编辑文件：真相源已提到 composer-edit-state（按会话），两侧树共用。
+    const editingPath = useSyncExternalStore(currentEditingPath.subscribe, () => currentEditingPath.get(id), () => currentEditingPath.get(id))
     const activeTab = s.tabs.find(t => t.id === s.active)
     // 文件类标签（工作区文件编辑 / 文档预览）激活时：给工具区打标记，
     // 样式据此让文件内容与上方（标签行）、下方（输入框）各留 10px。
@@ -191,19 +166,7 @@ export function registerConversationTools(ctx: any) {
                     : undefined}
                   // 卡内「退出编辑」直接丢弃草稿：暂存文本移除，重开重新读文件。
                   onClose={() => closeDocument(id, tab.id)} />
-              : tab.kind === 'files'
-                // 工作区文件：自己画一棵懒加载树——只列当前目录的直接子项，
-                // 点开文件夹才加载下一层，每层最多显示一百条（其余用「加载更多」）。
-                // 宿主那棵树一次画完整目录，工作区一大就卡住。
-                ? <LazyFileTree
-                    sessionId={id}
-                    remote={() => ctx.get('remote')}
-                    t={fallbackT}
-                    currentPath={currentFilePath(s.tabs as any, s.active)}
-                    rootPath={sessionRootPath(id)}
-                    onContextMenu={(target, point) => { openFileMenu(target, point) }}
-                    onOpenFile={path => { openWorkspaceEditor(id, path) }} />
-                : definition && props.renderSlot(BODY, {}, { entryKey: definition.id, hookContext: () => info })}
+              : definition && props.renderSlot(BODY, {}, { entryKey: definition.id, hookContext: () => info })}
           </div>
         })}
       </div>
@@ -388,12 +351,22 @@ export function registerConversationTools(ctx: any) {
     return props.renderSlot(browserBodySlot, {}, { entryKey: definition.id, hookContext: () => info })
   }} />))
   // 工具标签并入宿主「对话 / 轨迹」行：在宿主渲染出来的标签行上补挂自己的标签。
-  // 文件标签的关闭走丢弃草稿的关闭；其余标签直接关。
+  // 文件树的唯一一份现在住右侧栏（本包注册 extension files 接管内置 kind），
+  // 会话区只剩一枚「打开右侧文件树」的跳转钮——右侧栏被折叠/窄屏不可用时，
+  // 它是回文件树的唯一入口（两份树不并存）。
   ctx.effect(() => attachToolsRow({
     snapshot: id => toolsState.get(id),
     activateChat: id => toolsState.activateChat(id),
     selectTab: (id, tabId) => toolsState.select(id, tabId),
     openKind,
+    openFilesTab: (id: string) => {
+      const sidebar = ctx.get('sidebarRight') as { openTab?: (kind: string, options?: any) => void } | undefined
+      if (sidebar === undefined || typeof sidebar.openTab !== 'function') {
+        toolsNotice.set(id, '右侧栏尚未就绪，无法打开文件树')
+        return
+      }
+      try { sidebar.openTab('files') } catch (error) { toolsNotice.set(id, String(error)) }
+    },
     closeTab: (id, tabId) => {
       const tab = toolsState.get(id).tabs.find(t => t.id === tabId)
       if (tab !== undefined && (tab.kind === 'local' || tab.kind === 'text')) { closeDocument(id, tabId); return }
@@ -403,10 +376,10 @@ export function registerConversationTools(ctx: any) {
     labels: {
       chat: fallbackT('tools.chat'),
       kinds: {
-        files: fallbackT('tools.files'),
         browser: fallbackT('tools.browser'),
         terminal: fallbackT('tools.terminal'),
       },
+      openFiles: fallbackT('tools.openFiles'),
     },
     icons: TOOL_ENTRY_ICONS,
   }), 'chat-power: tools tab row')
@@ -424,18 +397,21 @@ export function registerConversationTools(ctx: any) {
     name: toolSlot('sidebar.right.tab.document.actions'), id: 'chat-power-document-actions',
   }, DocumentActionsSlot))
   adapter.install()
-  // 文件树行控件：宿主 0.2.2 起不能再包宿主面板，改为在渲染出来的树上补控件。
+  // 文件树行控件：会话区那份树已随 files 工具标签移除，attachFilesTreeAugment 只
+  // 认 `data-chat-tools-session` 容器，不会命中右侧栏树（右侧栏树的多选框与
+  // 悬浮编辑已做进 LazyFileTree 组件内部，见 file-tree-lazy.tsx 的说明）。
+  ctx.effect(() => attachFilesTreeAugment(augmentHandlers), 'chat-power: files tree augment')
   // 「提示词」视图：查看/编辑当前会话的系统提示词（router/worker 可编辑，普通会话只读）。
   ctx.effect(() => registerPromptView(ctx), 'chat-power: prompt view')
   // 回答块里的文档链接：改为在会话区打开，不再跳右侧栏。认领规则见
   // answer-link-intercept.ts（宿主文件链接按钮 / markdown 相对路径链接 /
   // 文档卡片三种形态），范围是「回答内容」——宿主回答行是插件那个「每轮一框」
   // 的兄弟节点（框只承载标题），先前限定在框内等于这项功能从未生效。
-  ctx.effect(() => installAnswerLinkInterception((sessionId, path) => { openAnswerFile(sessionId, path) }), 'chat-power: answer link open')
+  ctx.effect(() => installAnswerLinkInterception((sessionId, path) => { openWorkspaceEditor(sessionId, path) }), 'chat-power: answer link open')
   // 宿主每轮末尾那张「改动文件卡」（已编辑的文件）：点它原本开右侧栏的 review
   // 对比，改成在会话区打开——会话区里已有等价的文件列表与编辑入口。
   ctx.effect(() => installChangedFilesInterception({
-    open: (sessionId, path) => { openAnswerFile(sessionId, path) },
+    open: (sessionId, path) => { openWorkspaceEditor(sessionId, path) },
     rootOf: sessionRootPath,
   }), 'chat-power: changed files open in chat')
   ctx.effect(() => {

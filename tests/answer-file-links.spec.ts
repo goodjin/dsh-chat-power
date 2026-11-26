@@ -58,7 +58,7 @@ describe('接线约束', () => {
     expect(intercept).toContain('answerFileLinkPathAt')
     const tools = source('../src/conversation-tools.tsx')
     expect(tools).toContain('installAnswerLinkInterception')
-    expect(tools).toContain('openAnswerFile')
+    expect(tools).toContain('openWorkspaceEditor')
   })
 
   it('认领范围是回答内容，而不是插件的框（回答行是框的兄弟节点）', () => {
@@ -70,11 +70,10 @@ describe('接线约束', () => {
     expect(source('../src/conversation-tools.tsx')).not.toContain("closest('[data-chat-power-frame-box]')")
   })
 
-  it('认领后先开文档预览标签（text），起不来退回编辑标签（local）', () => {
+  it('认领后在会话区打开（走 openWorkspaceEditor 编辑卡通道，不再跳右侧栏预览）', () => {
     const tools = source('../src/conversation-tools.tsx')
-    expect(tools).toContain('openAnswerFile')
-    const call = tools.slice(tools.indexOf('const openAnswerFile'))
-    expect(call.indexOf('openResource')).toBeGreaterThan(-1)
-    expect(call.indexOf('openWorkspaceEditor')).toBeGreaterThan(call.indexOf('openResource'))
+    expect(tools).toContain('openWorkspaceEditor')
+    const call = tools.slice(tools.indexOf('installAnswerLinkInterception'))
+    expect(call.indexOf('openWorkspaceEditor')).toBeGreaterThan(-1)
   })
 })

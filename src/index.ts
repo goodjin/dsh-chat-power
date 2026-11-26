@@ -15,6 +15,7 @@
 import { registerComposerHeader } from './composer-header.tsx'
 import { registerLinkSettings } from './link-settings.tsx'
 import { registerConversationTools } from './conversation-tools.tsx'
+import { registerSidebarFilesTab } from './sidebar-files-tab.tsx'
 import { startMermaidDiagrams } from './mermaid.ts'
 import { injectTablePadCss } from './table-pad.ts'
 import { injectUiThemeCss } from './ui-theme.ts'
@@ -91,6 +92,14 @@ export function apply(ctx: PluginContext): void {
     injectUiThemeCss()
   } catch (error: unknown) {
     log.warn(`ui theme: inject failed — ${error instanceof Error ? error.message : String(error)}`)
+  }
+  try {
+    // 右侧栏 files tab：接管内置 files kind（extension 优先级），正文画一棵
+    // 复用会话区同款的懒加载文件树；点文件走会话区编辑卡通道，不走 openResource。
+    registerSidebarFilesTab(ctx)
+    log.info('sidebar files tab: registered')
+  } catch (error: unknown) {
+    log.warn(`sidebar files tab: registration failed — ${error instanceof Error ? error.message : String(error)}`)
   }
   try {
     // 只装饰原生回答；工作步骤折叠、节点和滚动都由宿主管理。

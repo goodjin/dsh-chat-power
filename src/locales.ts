@@ -69,8 +69,9 @@ export type ChatPowerLocaleKey =
   | 'turnFold.collapseAria' | 'turnFold.expandAria'
   | 'tools.chat' | 'tools.files' | 'tools.browser' | 'tools.terminal'
   | 'tools.openLocalFile' | 'settings.title' | 'settings.linkOpenDefault' | 'settings.linkOpenRight' | 'settings.linkOpenBrowser'
-  | 'fileTree.reference' | 'fileTree.editCopy' | 'fileTree.loadMore'
+  | 'fileTree.reference' | 'fileTree.editCopy' | 'fileTree.loadMore' | 'tools.openFiles'
   | 'promptView.title' | 'fileTree.empty' | 'fileTree.refresh'
+  | 'sidebarFiles.title' | 'sidebarFiles.empty' | 'sidebarFiles.failed' | 'sidebarFiles.reference' | 'sidebarFiles.editCopy'
 
 export const zh: Record<ChatPowerLocaleKey, string> = {
   'mermaid.label': 'Mermaid',
@@ -215,6 +216,12 @@ export const zh: Record<ChatPowerLocaleKey, string> = {
   'fileTree.editCopy': '编辑副本 {path}',
   'fileTree.empty': '此目录为空',
   'fileTree.refresh': '重新读取',
+  'tools.openFiles': '文件树',
+  'sidebarFiles.title': '文件',
+  'sidebarFiles.empty': '此目录为空',
+  'sidebarFiles.failed': '读取文件列表失败',
+  'sidebarFiles.reference': '引用 {path}',
+  'sidebarFiles.editCopy': '编辑副本 {path}',
 }
 
 export const en: Record<ChatPowerLocaleKey, string> = {
@@ -360,6 +367,12 @@ export const en: Record<ChatPowerLocaleKey, string> = {
   'fileTree.editCopy': 'Edit copy of {path}',
   'fileTree.empty': 'This directory is empty',
   'fileTree.refresh': 'Reload',
+  'tools.openFiles': 'File tree',
+  'sidebarFiles.title': 'Files',
+  'sidebarFiles.empty': 'This directory is empty',
+  'sidebarFiles.failed': 'Could not read the file list',
+  'sidebarFiles.reference': 'Reference {path}',
+  'sidebarFiles.editCopy': 'Edit copy of {path}',
 }
 
 /** `{name}` 形式的参数插值；模板里没有对应参数时原样保留占位符。 */

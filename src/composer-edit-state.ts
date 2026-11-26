@@ -1,6 +1,7 @@
 /** One editing transaction per session. The host remains the only text editor. */
 import { editingViewOf, restoreEditingView } from './editing-view.ts'
 import { toolsState } from './tools-state.ts'
+import { currentEditingPath } from './current-editing-path.ts'
 export interface EditShell {
   readonly draftSnapshot?: unknown
   readonly snapshot: { draft: string; phase: string; notice?: { level: string } }
@@ -15,6 +16,8 @@ export interface ComposerEditRequest {
   save?(text: string): Promise<void>
   reveal?(): Promise<void> | void
   onClose?(): void
+  /** 工作区相对路径：打开时写入「当前编辑文件」共享状态，关闭时清除。 */
+  path?: string
 }
 export interface ComposerEdit {
   request: ComposerEditRequest
@@ -41,6 +44,9 @@ export function openComposerEdit(request: ComposerEditRequest): boolean {
   // 关闭时还回去——否则在工作区文件里打开编辑、关掉后停在对话。
   const editingView = editingViewOf(toolsState, request.sessionId)
   entries.set(request.sessionId, { request, text: request.text, pending: false, notice: '', editingView })
+  // 当前编辑文件路径提到共享状态：会话区树与右侧栏树的 currentPath 都订阅它，
+  // 两侧高亮天然一致（见 current-editing-path.ts 的说明）。
+  currentEditingPath.set(request.sessionId, request.path)
   publish()
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('chat-power:selection-edit-open', { detail: { sessionId: request.sessionId } }))
   return true
@@ -104,6 +110,7 @@ export function closeComposerEdit(id: string, reason: 'cancel' | 'sent' = 'cance
     return
   }
   entries.delete(id)
+  currentEditingPath.set(id, undefined)
   publish()
   try { entry.request.onClose?.() } catch (error) { console.warn('[chat-power] editor close:', error) }
   // 主动退出编辑：回到打开前的那一格（工作区文件等），别停在对话。
