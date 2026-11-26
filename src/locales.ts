@@ -71,7 +71,7 @@ export type ChatPowerLocaleKey =
   | 'tools.openLocalFile' | 'settings.title' | 'settings.linkOpenDefault' | 'settings.linkOpenRight' | 'settings.linkOpenBrowser'
   | 'fileTree.reference' | 'fileTree.editCopy' | 'fileTree.loadMore' | 'tools.openFiles'
   | 'promptView.title' | 'fileTree.empty' | 'fileTree.refresh'
-  | 'sidebarFiles.title' | 'sidebarFiles.empty' | 'sidebarFiles.failed' | 'sidebarFiles.reference' | 'sidebarFiles.editCopy'
+  | 'sidebarFiles.title' | 'sidebarFiles.empty' | 'sidebarFiles.failed' | 'sidebarFiles.reference' | 'sidebarFiles.editCopy' | 'sidebarFiles.guideDescription'
 
 export const zh: Record<ChatPowerLocaleKey, string> = {
   'mermaid.label': 'Mermaid',
@@ -222,6 +222,7 @@ export const zh: Record<ChatPowerLocaleKey, string> = {
   'sidebarFiles.failed': '读取文件列表失败',
   'sidebarFiles.reference': '引用 {path}',
   'sidebarFiles.editCopy': '编辑副本 {path}',
+  'sidebarFiles.guideDescription': '浏览工作区文件，点文件在会话区打开编辑',
 }
 
 export const en: Record<ChatPowerLocaleKey, string> = {
@@ -373,6 +374,7 @@ export const en: Record<ChatPowerLocaleKey, string> = {
   'sidebarFiles.failed': 'Could not read the file list',
   'sidebarFiles.reference': 'Reference {path}',
   'sidebarFiles.editCopy': 'Edit copy of {path}',
+  'sidebarFiles.guideDescription': 'Browse workspace files; click to open in the conversation',
 }
 
 /** `{name}` 形式的参数插值；模板里没有对应参数时原样保留占位符。 */
