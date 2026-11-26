@@ -233,6 +233,17 @@ export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
         canOpen: (address: string) => address.startsWith('dsh-resource://file/session/'),
         title: () => fallbackT('sidebarFiles.title'),
         keepMounted: true,
+        // 引导入口：extension 接管内置 files kind 后，builtin 的 guide 被遮蔽，
+        // + 号菜单里「文件」入口消失。补一条 guide（id 与 builtin 一致，不撞名），
+        // 点它调 openTab('files') → 我们的 extension 接管 → 右侧栏出现文件树。
+        // icon 省略：宿主 EntryBox 缺省用 CubeGlyph（entry.icon ?? CubeGlyph）。
+        // commandId 省略：只用于快捷键匹配，可选；不传则 EntryBox 不显示快捷键提示。
+        guide: [{
+          id: 'workspace',
+          order: 10,
+          title: () => fallbackT('sidebarFiles.title'),
+          description: () => fallbackT('sidebarFiles.guideDescription'),
+        }],
       }) as () => void
     }, 'chat-power: sidebar files tab')
   } catch (error: unknown) {

@@ -54,7 +54,40 @@ const fakeReaders = () => ({
 })
 
 describe('注册接线（测试点 1）', () => {
-  it('sidebarRightTabs.register 以 kind:files, priority:extension 调用一次', () => {
+  it('sidebarRightTabs.register 以 kind:files, priority:extension 调用一次，且带 guide', () => {
+    const registered: Record<string, unknown>[] = []
+    const tabs = {
+      register(def: Record<string, unknown>) {
+        registered.push(def)
+        return () => {}
+      },
+    }
+    const slots = { inject: vi.fn(() => () => {}), register: vi.fn(() => () => {}) }
+    const ctx = {
+      effect: (fn: () => unknown) => fn(),
+      slots,
+      get: (name: string) => name === 'sidebarRightTabs' ? tabs : undefined,
+      logger: undefined,
+    }
+    registerSidebarFilesTab(ctx as never)
+    expect(registered).toHaveLength(1)
+    expect(registered[0]).toMatchObject({ id: SIDEBAR_FILES_TAB_ID, kind: 'files', priority: 'extension' })
+    // 引导入口：extension 接管 builtin files 后，builtin 的 guide 被遮蔽，
+    // + 号菜单里「文件」入口消失。补一条 guide 让入口回来。
+    const def = registered[0]!
+    expect(Array.isArray(def.guide)).toBe(true)
+    const guide = (def.guide as Record<string, unknown>[])[0]!
+    expect(guide.id).toBe('workspace')
+    expect(guide.order).toBe(10)
+    expect(typeof guide.title).toBe('function')
+    expect((guide.title as () => string)()).toBe('文件')
+    expect(typeof guide.description).toBe('function')
+    expect((guide.description as () => string)()).toBe('浏览工作区文件，点文件在会话区打开编辑')
+    // 正文 slot 以本插件 id 为 key 注册。
+    expect(slots.inject).toHaveBeenCalledWith('sidebar.right.pane.tab', expect.any(Function))
+  })
+
+  it('sidebarRightTabs.register 以 kind:files, priority:extension 调用一次（不含 guide 断言）', () => {
     const registered: Record<string, unknown>[] = []
     const tabs = {
       register(def: Record<string, unknown>) {
