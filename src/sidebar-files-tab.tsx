@@ -23,6 +23,9 @@ import { checkedFiles, toolsNotice } from './checked-files.ts'
 import { fallbackT } from './locales.ts'
 import { createReferenceApplier, type InputShellFace } from './composer-references.ts'
 import type { MarkdownTurnReaders } from './markdown-turn-sources.ts'
+import {
+  DIRECTORY_MENU_KIND, FILE_MENU_KIND, type ContextMenusLike, type WorkspaceFileTarget,
+} from './file-tree-menu.ts'
 
 /** 本插件在右侧栏 tab 系统里的身份（包名是天然取值；与内置 `files` 的 id 不同）。 */
 export const SIDEBAR_FILES_TAB_ID = '@goodjin2/dsh-chat-power-files'
@@ -52,6 +55,8 @@ export interface SidebarFilesBodyProps {
   readonly readers: MarkdownTurnReaders
   /** 勾选 → 输入框引用要用的宿主输入外壳；缺席退回 execCommand。 */
   readonly shellOf?: (sessionId: string) => InputShellFace | undefined
+  /** 右键菜单要用的宿主右键菜单服务；缺席则右键不弹菜单。 */
+  readonly contextMenus?: ContextMenusLike
   /** 会话工作目录（根路径显示用）。 */
   readonly sessionRootOf: (sessionId: string) => string | undefined
 }
@@ -76,8 +81,8 @@ export function parseFileAddress(address: string): { sessionId: string; path: st
  * 右侧栏 files tab 正文：一棵懒加载文件树。
  *
  * 点文件行 = 打开会话区编辑卡（不是开预览）；多选框勾上把 `@路径` 写进输入框；
- * 行尾悬浮「编辑」钮 = 同一份打开编辑卡通道；右键菜单由宿主文件树 Factory
- * 渲染（注册声明 `sidebar.files.tree` factory，见 registerSidebarFilesTab）。
+ * 行尾悬浮「编辑」钮 = 同一份打开编辑卡通道；右键菜单复用会话区树同一套
+ * （`contextMenus` 服务 + `openFileMenu`，复制路径 / 在本机显示）。
  */
 export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   const { tab } = props.useTabInfo()
@@ -94,6 +99,17 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   const openEdit = (target: string): void => {
     if (sessionId === '') return
     openWorkspaceFileForEdit(face, sessionId, target)
+  }
+  // 右键菜单：与会话区树同一套（复制路径 / 在本机显示）。菜单由宿主渲染，
+  // 我们只注册自己的动作（conversation-tools 里已注册到同一 contextMenus 服务、
+  // 同一对 kind，这里不重复注册）。
+  const openFileMenu = (target: WorkspaceFileTarget, point: { x: number; y: number }): void => {
+    const menus = props.contextMenus
+    if (menus === undefined || typeof menus.open !== 'function') return
+    menus.open(
+      { kind: target.directory ? DIRECTORY_MENU_KIND : FILE_MENU_KIND, value: target },
+      point,
+    )
   }
   // 勾选 → 输入框引用：优先宿主输入外壳，退回 execCommand（与会话区树同款）。
   const applyReference = createReferenceApplier({
@@ -115,7 +131,7 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
     t: fallbackT,
     currentPath,
     rootPath: props.sessionRootOf(sessionId),
-    onContextMenu: () => { /* 右键菜单由宿主文件树 Factory 渲染（见注册说明） */ },
+    onContextMenu: openFileMenu,
     onOpenFile: openEdit,
     // 多选框 + 悬浮编辑做进组件内部：右侧栏树不在 `data-chat-tools-session`
     // 容器内，DOM 覆盖层（file-tree-augment）会落空。
@@ -150,9 +166,10 @@ export interface SidebarFilesTabCtx {
 }
 
 /**
- * 注册扩展：接管内置 `files` kind + keyed 正文 slot。重复注册会 throw，模块只调一次。
+ * 注册扩展：接管内置 `files` kind + keyed 正文 slot + 右键菜单动作。重复注册会
+ * throw，模块只调一次。
  * @param ctx - 浏览器半边上下文（与 registerConversationTools 同一份）。
- * @returns 清理函数（两个注册都挂在 ctx.effect 里，随插件卸载清理）。
+ * @returns 清理函数（注册都挂在 ctx.effect 里，随插件卸载清理）。
  */
 export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
   const slots = ctx.slots
@@ -162,9 +179,21 @@ export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
   const effect = ctx.effect as (callback: () => unknown, label?: string) => (() => void)
   try {
     // 正文：以本插件 id 为 key 的 keyed slot（宿主按生效定义的 id 分发正文）。
+    // 正文拿 contextMenus（右键菜单服务）与 sessions（取会话工作目录，拼绝对路径），
+    // 与会话区树同一套右键菜单动作。
     slots.inject('sidebar.right.pane.tab', () => slots.register(
       { name: 'sidebar.right.pane.tab', key: SIDEBAR_FILES_TAB_ID },
-      SidebarFilesBody,
+      (bodyProps: { useTabInfo: () => TabInfoShape; remote: () => unknown; readers: MarkdownTurnReaders; shellOf?: (id: string) => InputShellFace | undefined }) => createElement(SidebarFilesBody, {
+        ...bodyProps,
+        contextMenus: ctx.get('contextMenus') as ContextMenusLike | undefined,
+        sessionRootOf: (sessionId: string): string | undefined => {
+          try {
+            const sessions = ctx.get('sessions') as { get?: (id: string) => { header?: { cwd?: string } } | undefined } | undefined
+            const cwd = sessions?.get?.(sessionId)?.header?.cwd
+            return typeof cwd === 'string' && cwd !== '' ? cwd : undefined
+          } catch { return undefined }
+        },
+      }),
     ))
   } catch (error: unknown) {
     log.warn(`sidebar files tab body: 注册失败——${error instanceof Error ? error.message : String(error)}`)
@@ -191,5 +220,13 @@ export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
   } catch (error: unknown) {
     log.warn(`sidebar files tab type: 注册失败——${error instanceof Error ? error.message : String(error)}`)
   }
-  return () => { /* ctx.effect 管的两个注册随插件卸载清理 */ }
+  try {
+    // 右键菜单动作（复制路径 / 在本机显示）由 conversation-tools 注册到同一
+    // contextMenus 服务、同一对 kind——这里不重复注册（宿主对同 id 重复注册会抛
+    // Duplicate menu contribution）。正文只负责把右键目标交给 menus.open，
+    // 已有注册会解析出动作。
+  } catch (error: unknown) {
+    log.warn(`sidebar files context menu: 注册失败——${error instanceof Error ? error.message : String(error)}`)
+  }
+  return () => { /* ctx.effect 管的注册随插件卸载清理 */ }
 }
