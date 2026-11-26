@@ -300,6 +300,48 @@ describe('右键菜单（追加需求）', () => {
   })
 })
 
+describe('remote 注入（回归：bodyProps.remote 缺失）', () => {
+  it('bodyProps 不含 remote 时，正文仍用注册闭包注入的 remote 列目录', async () => {
+    // 宿主 keyed slot 的 ownerProps 是空对象（renderSlot(seat, {}, ...)），
+    // bodyProps.remote 不存在。正文必须用注册闭包注入的 remote（与会话区树同一份）。
+    const listCalls: Array<[string, string]> = []
+    const remoteWithListing = () => ({
+      workspaceFiles: {
+        list: async (sessionId: string, path: string) => {
+          listCalls.push([sessionId, path])
+          return { ok: true, value: { entries: [{ name: 'a.ts', type: 'file' }], truncated: false } }
+        },
+      },
+    })
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: 'dsh-resource://file/session/s1/src' },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: remoteWithListing,
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        sessionRootOf: () => '/root',
+        // 不传 contextMenus：右键不弹菜单（降级）。
+      }))
+    })
+    await flush()
+    // 目录列出来了（list 被以正确 sessionId 与路径调用）。
+    expect(listCalls).toContainEqual(['s1', '.'])
+    expect(container.querySelector('[data-files-path="a.ts"]')).not.toBeNull()
+  })
+})
+
 describe('当前编辑路径（测试点 4）', () => {
   it('openComposerEdit 打开时写入 currentEditingPath，closeComposerEdit 关闭时清除', () => {
     const sid = 'test-session-' + Math.random().toString(36).slice(2)
