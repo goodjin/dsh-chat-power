@@ -63,7 +63,8 @@ const handlers = (snapshot: (sessionId: string) => ToolsRowSnapshot): ToolsRowHa
   openKind: () => {},
   closeTab: () => {},
   subscribe: () => () => {},
-  labels: { chat: '对话', kinds: { files: '文件', browser: '浏览器', terminal: '终端' } },
+  openFilesTab: () => {},
+  labels: { chat: '对话', kinds: { browser: '浏览器', terminal: '终端' }, openFiles: '文件树' },
   icons: {
     files: '<svg data-icon="files"></svg>',
     browser: '<svg data-icon="browser"></svg>',
@@ -178,7 +179,8 @@ describe('标签并入宿主行（真实 DOM）', () => {
       openKind: (id, kind) => { actions.push(`kind:${id}:${kind}`) },
       closeTab: (id, tabId) => { actions.push(`close:${id}:${tabId}`) },
       subscribe: () => () => {},
-      labels: { chat: '对话', kinds: { files: '文件', browser: '浏览器', terminal: '终端' } },
+      openFilesTab: () => {},
+      labels: { chat: '对话', kinds: { browser: '浏览器', terminal: '终端' }, openFiles: '文件树' },
     }
     syncSessionToolsRow(content as unknown as RowElementLike, doc(), h, {})
     const tab = hostRow.querySelector(`[${TAB_ID_ATTR}="t1"]`)!

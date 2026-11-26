@@ -169,7 +169,8 @@ function handlers(snapshot: (sessionId: string) => ToolsRowSnapshot): { value: T
     openKind: (id, kind) => { actions.push(`kind:${id}:${kind}`) },
     closeTab: (id, tabId) => { actions.push(`close:${id}:${tabId}`) },
     subscribe: () => () => {},
-    labels: { chat: '对话', kinds: { files: '文件', browser: '浏览器', terminal: '终端' } },
+    openFilesTab: () => {},
+    labels: { chat: '对话', kinds: { browser: '浏览器', terminal: '终端' }, openFiles: '文件树' },
     icons: {
       chat: '<svg data-icon="chat"></svg>',
       files: '<svg data-icon="files"></svg>',
@@ -265,14 +266,13 @@ describe('syncSessionToolsRow（同步）', () => {
   it('打开的文件是视图入口：与浏览器/终端同款，排在它们后面', () => {
     const { content } = session('s1')
     const h = handlers(() => snapshotOf([
-      { id: 't1', kind: 'files', title: '工作区文件' },
-      { id: 't2', kind: 'browser', title: '浏览器' },
-      { id: 't3', kind: 'terminal', title: '终端' },
+      { id: 't1', kind: 'browser', title: '浏览器' },
+      { id: 't2', kind: 'terminal', title: '终端' },
       { id: 't4', kind: 'local', title: 'a.md' },
     ], 't4'))
     const row = syncSessionToolsRow(content, fakeDoc(), h.value, {})
     const group = row!.querySelector(`[${GROUP_ATTR}]`)!
-    // 三个视图入口在前，打开的文件跟在后面（同一排、同款视图）。
+    // 会话区只留「打开右侧文件树」跳转钮 + 浏览器/终端两个视图入口，打开的文件跟在后面。
     const kinds = Array.from(group.querySelectorAll(`[${TAB_KIND_ATTR}]`)).map(el => el.getAttribute(TAB_KIND_ATTR))
     expect(kinds).toEqual(['files', 'browser', 'terminal'])
     const docs = Array.from(group.querySelectorAll(`[${DOC_ATTR}]`))

@@ -55,7 +55,7 @@ export const LIVE_ATTR = 'data-chat-tools-live'
 export const CHAT_BUTTON_ATTR = 'data-chat-tools-chat-button'
 
 /** 会话视图种类：与 toolsState 的 kind 一致。 */
-export type ToolRowKind = 'files' | 'browser' | 'terminal'
+export type ToolRowKind = 'browser' | 'terminal'
 
 /** 行补挂要用的最小快照（toolsState.get 的形状）。 */
 export interface ToolsRowTab {
@@ -77,14 +77,16 @@ export interface ToolsRowHandlers {
   selectTab(sessionId: string, tabId: string): void
   /** 打开（或聚焦）一个会话视图。 */
   openKind(sessionId: string, kind: ToolRowKind): void
+  /** 打开（或聚焦）右侧栏的文件树 tab（会话区唯一入口）。 */
+  openFilesTab(sessionId: string): void
   /** 关闭标签（文件标签走丢弃草稿的关闭）。 */
   closeTab(sessionId: string, tabId: string): void
   /** 工具状态变化通知（toolsState.subscribe）。 */
   subscribe(listener: () => void): () => void
   /** 文案由调用方注入，模块不写死语言。 */
-  labels: { chat: string; kinds: Record<ToolRowKind, string> }
+  labels: { chat: string; kinds: Record<ToolRowKind, string>; openFiles: string }
   /** 每个入口的图标（SVG 源码）；没有就不画图标。 */
-  icons?: Partial<Record<ToolRowKind, string>> & { chat?: string; document?: string }
+  icons?: Partial<Record<ToolRowKind, string> & { chat?: string; document?: string; files?: string }>
 }
 
 /** 行补挂与点击路由要用的最小元素面（真实 DOM 满足它，测试里的假元素也满足）。 */
@@ -254,7 +256,7 @@ export function syncSessionToolsRow(root: RowElementLike, doc: RowDocumentLike, 
   // 打满且饿死定时器与调试器。签名比对必须先于**任何** DOM 写（setAttribute
   // 即使写同值也会产生变异记录）：快照没变、行没换、子节点齐全就原样返回。
   const sig = signatureOf(snapshot)
-  // 组内子节点：三个种类入口各一枚 + 每个文件标签一个外壳（标题与关闭钮同框）。
+  // 组内子节点：跳转钮 + 两个种类入口各一枚 + 每个文件标签一个外壳（标题与关闭钮同框）。
   const expectedChildren = 3 + snapshot.tabs.filter(tab => !['chat', 'files', 'browser', 'terminal'].includes(tab.kind)).length
   const prev = lastSync.get(root)
   const groupForCheck = row.querySelector(`[${GROUP_ATTR}]`)
@@ -286,7 +288,25 @@ export function syncSessionToolsRow(root: RowElementLike, doc: RowDocumentLike, 
   // 标签开关都会反复走到这里，不清空就会越叠越多）。
   group.replaceChildren()
   const render = (element: RowElementLike): void => { group!.append(element) }
-  for (const kind of ['files', 'browser', 'terminal'] as const) {
+  // 文件树已迁到右侧栏（extension 接管内置 files kind）：会话区不再画树，
+  // 只留一枚「打开右侧文件树」跳转钮——右侧栏被折叠/窄屏不可用时它是唯一入口。
+  const jump = doc.createElement('button')
+  jump.setAttribute('type', 'button')
+  jump.setAttribute('role', 'tab')
+  jump.setAttribute(TAB_ATTR, '')
+  jump.setAttribute(TAB_KIND_ATTR, 'files')
+  jump.setAttribute('title', handlers.labels.openFiles)
+  const jumpIcon = handlers.icons?.files ?? handlers.icons?.document
+  if (jumpIcon !== undefined && jumpIcon !== '') {
+    const mark = doc.createElement('span')
+    mark.setAttribute('aria-hidden', 'true')
+    mark.setAttribute('data-chat-tools-icon', '')
+    mark.innerHTML = jumpIcon
+    jump.append(mark)
+  }
+  jump.append(doc.createTextNode(handlers.labels.openFiles))
+  render(jump)
+  for (const kind of ['browser', 'terminal'] as const) {
     const kindTab = snapshot.tabs.find(tab => tab.kind === kind)
     const button = doc.createElement('button')
     button.setAttribute('type', 'button')
@@ -384,8 +404,10 @@ export function handleToolsRowClick(event: { target: unknown; preventDefault(): 
   if (tab !== null) {
     const kind = tab.getAttribute(TAB_KIND_ATTR)
     event.stopPropagation()
-    if (kind !== null) handlers.openKind(sessionId, kind as ToolRowKind)
-    else {
+    if (kind !== null) {
+      if (kind === 'files') handlers.openFilesTab(sessionId)
+      else handlers.openKind(sessionId, kind as ToolRowKind)
+    } else {
       const tabId = tab.getAttribute(TAB_ID_ATTR)
       if (tabId === null) return false
       handlers.selectTab(sessionId, tabId)

@@ -1,0 +1,195 @@
+/**
+ * 右侧栏 files tab：接管宿主内置 `files` kind（extension 优先级），正文画一棵
+ * 复用会话区同款的懒加载文件树（`LazyFileTree`）。
+ *
+ * 为什么接管内置 kind 而非新造：宿主「新增 tab → 文件」入口、引导页等既有语义
+ * 会自动指向我们（【契约】sidebar-right「extension 接管 builtin」）；新造 kind 则
+ * 那些入口仍走内置树，又回到「两份树并存」。注销 extension 后内置 `files` 恢复。
+ *
+ * 点文件**不**走 `ctx.sidebarRight.openResource`（那会落会话区文档预览）：
+ * 走 `openWorkspaceFileForEdit`——读整篇后在中栏输入框上方打开编辑卡，编辑/复制/
+ * 仅保存/发送/发送到新会话/打开文件夹全部是编辑卡自带的动作（【复用】）。
+ *
+ * 两棵树的「当前编辑文件」共用同一份真相源（`current-editing-path`），改一边
+ * 另一边跟着变。
+ */
+import { createElement } from 'react'
+import { useSyncExternalStore } from 'react'
+import type { ReactNode } from 'react'
+import { LazyFileTree } from './file-tree-lazy.tsx'
+import { openWorkspaceFileForEdit, type WorkspaceOpenFace } from './workspace-open.ts'
+import { currentEditingPath } from './current-editing-path.ts'
+import { checkedFiles, toolsNotice } from './checked-files.ts'
+import { fallbackT } from './locales.ts'
+import { createReferenceApplier, type InputShellFace } from './composer-references.ts'
+import type { MarkdownTurnReaders } from './markdown-turn-sources.ts'
+
+/** 本插件在右侧栏 tab 系统里的身份（包名是天然取值；与内置 `files` 的 id 不同）。 */
+export const SIDEBAR_FILES_TAB_ID = '@goodjin2/dsh-chat-power-files'
+
+/** 右侧栏 tab 正文拿到的框架钩子（宿主注入 `tabInfo` 的返回形状）。 */
+interface TabInfoShape {
+  readonly tab: {
+    readonly id: string
+    readonly visible: boolean
+    readonly navigation: { readonly address: string }
+    readonly signal: { readonly aborted: boolean }
+    readonly actions: {
+      openResource(address: string, options?: unknown): unknown
+      openTab(kind: string, options?: unknown): unknown
+      close(): unknown
+    }
+  }
+}
+
+/** 正文组件 props：宿主按定义 id 分发正文时，把框架钩子并进组件 props。 */
+export interface SidebarFilesBodyProps {
+  /** 框架注入的 tab 读取器（keyed slot 以 tabInfo 钩子注入）。 */
+  readonly useTabInfo: () => TabInfoShape
+  /** 列目录与读整篇要用的 remote。 */
+  readonly remote: () => unknown
+  /** 发送 / 新建会话 / 在本机显示要用的 readers。 */
+  readonly readers: MarkdownTurnReaders
+  /** 勾选 → 输入框引用要用的宿主输入外壳；缺席退回 execCommand。 */
+  readonly shellOf?: (sessionId: string) => InputShellFace | undefined
+  /** 会话工作目录（根路径显示用）。 */
+  readonly sessionRootOf: (sessionId: string) => string | undefined
+}
+
+/**
+ * 从 `dsh-resource://file/session/<会话>/<路径>` 里拆出会话号与相对路径。
+ * @param address - 右侧栏文件地址。
+ * @returns 会话号与路径；不是会话文件地址时 undefined。
+ */
+export function parseFileAddress(address: string): { sessionId: string; path: string } | undefined {
+  const prefix = 'dsh-resource://file/session/'
+  if (!address.startsWith(prefix)) return undefined
+  const rest = address.slice(prefix.length)
+  const slash = rest.indexOf('/')
+  if (slash <= 0 || slash === rest.length - 1) return undefined
+  try {
+    return { sessionId: decodeURIComponent(rest.slice(0, slash)), path: decodeURIComponent(rest.slice(slash + 1)) }
+  } catch { return undefined }
+}
+
+/**
+ * 右侧栏 files tab 正文：一棵懒加载文件树。
+ *
+ * 点文件行 = 打开会话区编辑卡（不是开预览）；多选框勾上把 `@路径` 写进输入框；
+ * 行尾悬浮「编辑」钮 = 同一份打开编辑卡通道；右键菜单由宿主文件树 Factory
+ * 渲染（注册声明 `sidebar.files.tree` factory，见 registerSidebarFilesTab）。
+ */
+export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
+  const { tab } = props.useTabInfo()
+  const address = tab.navigation.address
+  const parsed = parseFileAddress(address)
+  const sessionId = parsed?.sessionId ?? ''
+  const path = parsed?.path ?? ''
+  // 当前编辑文件：与会话区树共用同一份真相源（composer-edit-state 按会话持有），
+  // 改一边另一边跟着变。
+  const currentPath = useSyncExternalStore(currentEditingPath.subscribe,
+    () => sessionId === '' ? undefined : currentEditingPath.get(sessionId),
+    () => sessionId === '' ? undefined : currentEditingPath.get(sessionId))
+  const face: WorkspaceOpenFace = { remote: props.remote, readers: props.readers }
+  const openEdit = (target: string): void => {
+    if (sessionId === '') return
+    openWorkspaceFileForEdit(face, sessionId, target)
+  }
+  // 勾选 → 输入框引用：优先宿主输入外壳，退回 execCommand（与会话区树同款）。
+  const applyReference = createReferenceApplier({
+    shellOf: id => {
+      const shell = props.shellOf?.(id)
+      return typeof shell === 'object' && shell !== null ? shell : undefined
+    },
+    insertViaCommand: text => {
+      const composer = document.querySelector<HTMLElement>('[data-composer-input]')
+      if (composer === null || typeof document.execCommand !== 'function') return false
+      composer.focus()
+      return document.execCommand('insertText', false, text)
+    },
+  })
+  if (sessionId === '') return createElement('p', { role: 'alert' }, fallbackT('sidebarFiles.failed'))
+  return createElement(LazyFileTree, {
+    sessionId,
+    remote: props.remote,
+    t: fallbackT,
+    currentPath,
+    rootPath: props.sessionRootOf(sessionId),
+    onContextMenu: () => { /* 右键菜单由宿主文件树 Factory 渲染（见注册说明） */ },
+    onOpenFile: openEdit,
+    // 多选框 + 悬浮编辑做进组件内部：右侧栏树不在 `data-chat-tools-session`
+    // 容器内，DOM 覆盖层（file-tree-augment）会落空。
+    controls: {
+      checked: (id: string, target: string) => checkedFiles.has(id, target),
+      onToggle: (id: string, target: string, on: boolean) => {
+        if (!applyReference(id, target, on)) {
+          toolsNotice.set(id, on ? '暂时无法写入输入框引用' : '输入框暂不可访问，未能移除该引用')
+          return
+        }
+        checkedFiles.toggle(id, target, on)
+        toolsNotice.clear(id)
+      },
+      onEdit: openEdit,
+      statSize: (id: string, target: string) => props.readers.statSize(id, target),
+      onBlockedOpen: (id: string, target: string, sizeBytes: number) => {
+        toolsNotice.set(id, `文件 ${target.split('/').at(-1)}（${(sizeBytes / 1048576).toFixed(1)} MB）超过预览上限，已阻止打开；请在编辑器中查看或勾选后引用。`)
+      },
+    },
+  })
+}
+
+/** 注册右侧栏 files tab 类型与正文要用的最小宿主面（真实 ctx 满足它，测试桩也满足）。 */
+export interface SidebarFilesTabCtx {
+  readonly effect: (callback: () => unknown, name?: string) => unknown
+  readonly slots: {
+    inject(key: string, callback: () => unknown): unknown
+    register(options: Record<string, unknown>, component: unknown): unknown
+  }
+  readonly get: (name: string) => unknown
+  readonly logger?: (name: string) => { info(message: string): void; warn(message: string): void }
+}
+
+/**
+ * 注册扩展：接管内置 `files` kind + keyed 正文 slot。重复注册会 throw，模块只调一次。
+ * @param ctx - 浏览器半边上下文（与 registerConversationTools 同一份）。
+ * @returns 清理函数（两个注册都挂在 ctx.effect 里，随插件卸载清理）。
+ */
+export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
+  const slots = ctx.slots
+  if (typeof slots?.inject !== 'function') return () => {}
+  const fallbackLog = { info: (): void => { /* 无 logger */ }, warn: (m: string): void => { console.warn(`[${name}] ${m}`) } }
+  const log = ctx.logger !== undefined ? ctx.logger('sidebar-files-tab') : fallbackLog
+  const effect = ctx.effect as (callback: () => unknown, label?: string) => (() => void)
+  try {
+    // 正文：以本插件 id 为 key 的 keyed slot（宿主按生效定义的 id 分发正文）。
+    slots.inject('sidebar.right.pane.tab', () => slots.register(
+      { name: 'sidebar.right.pane.tab', key: SIDEBAR_FILES_TAB_ID },
+      SidebarFilesBody,
+    ))
+  } catch (error: unknown) {
+    log.warn(`sidebar files tab body: 注册失败——${error instanceof Error ? error.message : String(error)}`)
+  }
+  try {
+    // 类型：extension 档位接管内置 files kind。id 必须全表唯一（第二次注册抛错）。
+    effect(() => {
+      const tabs = ctx.get('sidebarRightTabs') as
+        { register(definition: Record<string, unknown>, disposer?: () => void): unknown } | undefined
+      if (tabs === undefined || typeof tabs.register !== 'function') {
+        log.warn('sidebar files tab: sidebarRightTabs 缺席，未能接管内置 files 类型')
+        return () => {}
+      }
+      return tabs.register({
+        id: SIDEBAR_FILES_TAB_ID,
+        kind: 'files',
+        priority: 'extension',
+        patterns: ['dsh-resource://file/**'],
+        canOpen: (address: string) => address.startsWith('dsh-resource://file/session/'),
+        title: () => fallbackT('sidebarFiles.title'),
+        keepMounted: true,
+      }) as () => void
+    }, 'chat-power: sidebar files tab')
+  } catch (error: unknown) {
+    log.warn(`sidebar files tab type: 注册失败——${error instanceof Error ? error.message : String(error)}`)
+  }
+  return () => { /* ctx.effect 管的两个注册随插件卸载清理 */ }
+}
