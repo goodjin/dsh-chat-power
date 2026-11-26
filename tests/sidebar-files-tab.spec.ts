@@ -154,6 +154,152 @@ describe('点文件开编辑卡（测试点 2）', () => {
   })
 })
 
+describe('右键菜单（追加需求）', () => {
+  it('右侧栏树右键文件行 → contextMenus.open 带 WorkspaceFileTarget（复制路径动作）', async () => {
+    const open = vi.fn()
+    const contextMenus = { open, register: vi.fn(() => () => {}) }
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: 'dsh-resource://file/session/s1/src/main.ts' },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: remoteWithListing,
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        contextMenus,
+        sessionRootOf: () => '/root',
+      }))
+    })
+    await flush()
+    // 右键 main.ts 行。
+    const row = container.querySelector('[data-files-path="main.ts"] button') as HTMLElement
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 40 }))
+    })
+    await flush()
+    // contextMenus.open 被调，target 是 WorkspaceFileTarget（文件行）。
+    expect(open).toHaveBeenCalledOnce()
+    const [target, point] = open.mock.calls[0] as [{ kind: string; value: { sessionId: string; path: string; directory: boolean } }, { x: number; y: number }]
+    expect(target.kind).toBe('chat-power.workspace-file')
+    expect(target.value).toEqual({ sessionId: 's1', path: 'main.ts', directory: false })
+    expect(point).toEqual({ x: 20, y: 40 })
+  })
+
+  it('右侧栏树右键目录行 → target.directory=true（在本机显示动作可用）', async () => {
+    const open = vi.fn()
+    const contextMenus = { open, register: vi.fn(() => () => {}) }
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: 'dsh-resource://file/session/s1/placeholder' },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    // 列目录回一个目录行。
+    const remoteWithDir = () => ({
+      workspaceFiles: {
+        list: async () => ({
+          ok: true,
+          value: { entries: [{ name: 'src', type: 'directory' }], truncated: false },
+        }),
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: remoteWithDir,
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        contextMenus,
+        sessionRootOf: () => '/root',
+      }))
+    })
+    await flush()
+    // 右键 src 目录行。
+    const row = container.querySelector('[data-files-path="src"] button') as HTMLElement
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 8 }))
+    })
+    await flush()
+    expect(open).toHaveBeenCalledOnce()
+    const [target] = open.mock.calls[0] as [{ kind: string; value: { directory: boolean } }]
+    expect(target.kind).toBe('chat-power.workspace-directory')
+    expect(target.value.directory).toBe(true)
+  })
+
+  it('contextMenus 缺席时右键不抛错（菜单静默不弹）', async () => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: 'dsh-resource://file/session/s1/src/main.ts' },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: remoteWithListing,
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        sessionRootOf: () => '/root',
+      }))
+    })
+    await flush()
+    const row = container.querySelector('[data-files-path="main.ts"] button') as HTMLElement
+    // 不传 contextMenus：右键不应抛错。
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    })
+    await flush()
+    // 没有抛错即通过（菜单不弹）。
+    expect(true).toBe(true)
+  })
+
+  it('右键菜单动作作用于右键的那个文件路径（菜单项动作正确）', async () => {
+    // 菜单动作由 conversation-tools 注册的同一对 kind 解析；这里钉住
+    // registerWorkspaceFileMenu 的 actionsFor 对文件/目录分别给出正确动作。
+    const { actionsFor, targetOf } = await import('../src/file-tree-menu.ts')
+    const calls: string[] = []
+    const handlers = {
+      copyPath: (path: string) => { calls.push('copy:' + path) },
+      reveal: (path: string) => { calls.push('reveal:' + path) },
+      absolutePath: (_sessionId: string, path: string) => '/root/' + path,
+    }
+    // 文件行：复制路径。
+    const fileActions = actionsFor({ sessionId: 's1', path: 'a.md', directory: false }, handlers)
+    const copyFile = fileActions.find(a => a.id === 'copy-path')!
+    copyFile.run()
+    // 目录行：复制路径 + 在本机显示。
+    const dirActions = actionsFor({ sessionId: 's1', path: 'src', directory: true }, handlers)
+    const revealDir = dirActions.find(a => a.id === 'reveal')!
+    revealDir.run()
+    expect(calls).toEqual(['copy:/root/a.md', 'reveal:/root/src'])
+    // targetOf 解出会话与路径。
+    expect(targetOf({ kind: 'chat-power.workspace-file', value: { sessionId: 's1', path: 'a.md', directory: false } }))
+      .toEqual({ sessionId: 's1', path: 'a.md', directory: false })
+  })
+})
+
 describe('当前编辑路径（测试点 4）', () => {
   it('openComposerEdit 打开时写入 currentEditingPath，closeComposerEdit 关闭时清除', () => {
     const sid = 'test-session-' + Math.random().toString(36).slice(2)
