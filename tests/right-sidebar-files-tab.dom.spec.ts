@@ -44,7 +44,7 @@ describe('仅保存写回（测试点 5）', () => {
     // workspace-write 的测试已覆盖路由、准入、路径限根、5MB 上限；
     // 这里只钉住「编辑卡的 save 口子接到 saveWorkspaceText」这条接线。
     const edit = source('../src/composer-edit.tsx')
-    expect(edit).toContain("performComposerEdit(sessionId, 'save')")
+    expect(edit).toContain("performComposerEdit(tabId, 'save')")
     // performComposerEdit 的 save 分支走 entry.request.save。
     const state = source('../src/composer-edit-state.ts')
     expect(state).toContain('await entry.request.save(fileText)')

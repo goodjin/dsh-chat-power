@@ -1,6 +1,6 @@
 /** Local-file entry bridge into the shared composer editor. */
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
-import { openComposerEdit } from './composer-edit-state.ts'
+import { openComposerEdit, legacyTabIdOf } from './composer-edit-state.ts'
 import type { ReactNode } from 'react'
 import type { MarkdownTurnReaders } from './markdown-turn-sources.ts'
 import type { RuntimeT } from './locales.ts'
@@ -83,7 +83,9 @@ export function LocalFileComposerCard(props: {
     const id = current.current.sessionId ?? currentSessionIdFromDom()
     if (!id) return
     const p = current.current
-    openComposerEdit({ sessionId: id, title: p.doc.name, text: p.doc.text,
+    // 本机文件没有标签（不落 toolsState 标签条）：走兼容路径，按 sessionId 生成
+    // 一个事务 id（每会话至多一条），行为与旧的单事务模型一致。
+    openComposerEdit({ sessionId: id, tabId: legacyTabIdOf(id), title: p.doc.name, text: p.doc.text,
       save: p.onSave, reveal: p.onReveal,
       send: async (body, target) => {
         const destination = target === 'new' ? await p.readers.createSession({ inheritCwdFrom: id }) : id

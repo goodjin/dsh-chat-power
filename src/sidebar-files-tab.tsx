@@ -125,11 +125,11 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   const currentSessionId = useCurrentSessionId(props.currentSession)
   const sessionId = parsed?.sessionId ?? currentSessionId ?? ''
   const path = parsed?.path ?? ''
-  // 当前编辑文件：与会话区树共用同一份真相源（composer-edit-state 按会话持有），
-  // 改一边另一边跟着变。
+  // 当前编辑文件：与会话区树共用同一份真相源（composer-edit-state 按会话 + 标签
+  // 持有）；多标签编辑下取活动标签那条路径，切标签高亮跟着变。
   const currentPath = useSyncExternalStore(currentEditingPath.subscribe,
-    () => sessionId === '' ? undefined : currentEditingPath.get(sessionId),
-    () => sessionId === '' ? undefined : currentEditingPath.get(sessionId))
+    () => sessionId === '' ? undefined : currentEditingPath.activePathOf(sessionId),
+    () => sessionId === '' ? undefined : currentEditingPath.activePathOf(sessionId))
   const remote = props.remote
   const readers = props.readers
   const face: WorkspaceOpenFace | undefined = remote !== undefined && readers !== undefined

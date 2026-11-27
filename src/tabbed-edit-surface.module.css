@@ -1,0 +1,44 @@
+/* 非活动编辑标签的独立文本域（多标签文件编辑）。
+   宿主输入框只有一个，非活动标签用它自己的文本域维持草稿；样式与活动标签
+   的 ComposeCard 观感一致，只是没有宿主输入框那层语义 chip。 */
+.tabbed-draft {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2));
+  border-radius: var(--dsw-radius-panel, 12px);
+  background: var(--dsw-specific-input-major, transparent);
+  overflow: hidden;
+}
+.tabbed-draft__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-block-end: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.12));
+}
+.tabbed-draft__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.tabbed-draft__area {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  padding: 10px 14px 4px;
+  border: none;
+  background: transparent;
+  outline: none;
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  line-height: 1.6;
+  caret-color: var(--dsw-alias-state-business-primary, auto);
+}

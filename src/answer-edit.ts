@@ -1,4 +1,4 @@
-import { openComposerEdit, setComposerEditNotice } from './composer-edit-state.ts'
+import { openComposerEdit, legacyTabIdOf, setComposerEditNotice } from './composer-edit-state.ts'
 import type { TurnUsage } from './answer-usage.ts'
 import { fallbackT } from './locales.ts'
 import type { MarkdownTurnReaders } from './markdown-turn-sources.ts'
@@ -26,8 +26,10 @@ export function answerText(source: AnswerSource, sessionId: string, nodeKey: str
 }
 export function editAnswerCopy(source: AnswerSource, readers: MarkdownTurnReaders, sessionId: string, nodeKey: string): void {
   const text = answerText(source, sessionId, nodeKey)
+  // 回答副本没有文件标签（不落 toolsState 标签条）：走兼容路径，按 sessionId 生成
+  // 一个事务 id（每会话至多一条），行为与旧的单事务模型一致。
   if (!openComposerEdit({
-    sessionId, title: fallbackT('answerCard.editAnswer'), text,
+    sessionId, tabId: legacyTabIdOf(sessionId), title: fallbackT('answerCard.editAnswer'), text,
     send: async (body, target) => {
       const destination = target === 'new' ? await readers.createSession({ inheritCwdFrom: sessionId }) : sessionId
       await readers.sendToSession(destination, body)

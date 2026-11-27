@@ -32,6 +32,7 @@ import { sessionFileAddressOf } from './file-address.ts'
 import { fallbackT } from './locales.ts'
 import { readDefaultLinkOpenMode, openInBrowser } from './link-open.ts'
 import { statusNoticeClass } from './ui-theme.ts'
+import { TabbedEditSurface } from './tabbed-edit-surface.tsx'
 import css from './conversation-tools.module.css'
 const ROOT = 'chat-power.tools'
 const BROWSER = 'chat-power.browser-workspace'
@@ -132,9 +133,10 @@ export function registerConversationTools(ctx: any) {
     const id = props.sessionId as string
     const s = useSyncExternalStore(toolsState.subscribe, () => toolsState.get(id), () => toolsState.get(id))
     const notice = useSyncExternalStore(toolsNotice.subscribe, () => toolsNotice.get(id), () => toolsNotice.get(id))
-    // 当前编辑文件：真相源已提到 composer-edit-state（按会话），两侧树共用。
-    const editingPath = useSyncExternalStore(currentEditingPath.subscribe, () => currentEditingPath.get(id), () => currentEditingPath.get(id))
+    // 当前编辑文件：真相源已提到 composer-edit-state（按会话 + 标签），两侧树共用。
+    const editingPath = useSyncExternalStore(currentEditingPath.subscribe, () => currentEditingPath.activePathOf(id), () => currentEditingPath.activePathOf(id))
     const activeTab = s.tabs.find(t => t.id === s.active)
+    const fileEditTabs = s.tabs.filter(tab => tab.kind === 'file-edit')
     // 文件类标签（工作区文件编辑 / 文档预览）激活时：给工具区打标记，
     // 样式据此让文件内容与上方（标签行）、下方（输入框）各留 10px。
     const fileLive = activeTab !== undefined && (activeTab.kind === 'local' || activeTab.kind === 'text')
@@ -170,6 +172,15 @@ export function registerConversationTools(ctx: any) {
           </div>
         })}
       </div>
+      {/* 多标签文件编辑（2026-11-27 起）：file-edit 标签的编辑卡不再塞进
+          `data-chat-tools-editor` 正文（那里只放 LocalFileComposerCard / 文档预览），
+          而是与活动标签行并排在输入框上方渲染——活动标签接管宿主输入框
+          （ComposerEditSurface），非活动标签用独立文本域维持草稿（TabbedDraftSurface）。
+          切换活动标签时各组件整体重挂，宿主输入框的草稿在旧标签 detach / 新标签
+          attach 之间自动交换。 */}
+      {fileEditTabs.length > 0 && <TabbedEditSurface sessionId={id} shellOf={sessionId => {
+        try { return (ctx.get('conversation') as any)?.input?.shell?.(sessionId) } catch { return undefined }
+      }} />}
     </section>
   }
   // The tab strip is an independently owned session view in normal conversation
