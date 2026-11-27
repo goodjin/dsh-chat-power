@@ -17,6 +17,7 @@
  */
 
 import { createElement } from 'react'
+import { useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type { ComponentType } from 'react'
 import { ToolsFrame } from './tools-frame.tsx'
@@ -28,6 +29,8 @@ import { registerExpandFilesChip } from './markdown-turn-chip.tsx'
 import { registerLocalFileComposer } from './local-file.tsx'
 import { registerSelectionEditComposer } from './selection-edit-card.tsx'
 import { sessionKeyAccessorsOf } from './selection-actions.ts'
+import { TabbedEditSurface } from './tabbed-edit-surface.tsx'
+import { toolsState } from './tools-state.ts'
 import { en, fallbackT, NAMESPACE, zh } from './locales.ts'
 import type { RuntimeT } from './locales.ts'
 
@@ -56,6 +59,17 @@ type NodeSlots = {
 type SegmentRendererProps = { readonly segment: unknown; readonly t: unknown }
 type SegmentRenderer = ComponentType<SegmentRendererProps>
 type AssistantStepProps = Record<string, any>
+
+/** overlay 座位宿主的最小结构类型（与 selection-edit-card.tsx 一致）。 */
+interface OverlaySlotHost {
+  inject(key: string, callback: () => unknown): unknown
+  register(options: {
+    name: string
+    id?: string
+    order?: number
+    locale?: string
+  }, component: unknown): () => void
+}
 
 /** 绑定本插件词典的 t；宿主 locale 服务给出 bind，缺席则 undefined。 */
 function localeBindOf(ctx: Surface): RuntimeT | undefined {
@@ -218,5 +232,39 @@ export function registerConversationSurfaces(ctx: Surface): void {
     )
   } catch (error) {
     if (typeof console !== 'undefined') console.warn(`[dsh-chat-power] local file composer: registration failed — ${error instanceof Error ? error.message : String(error)}`)
+  }
+
+  // 多标签文件编辑（2026-11-27 起，2026-11-27 修复渲染位置）：注册进 composer
+  // 上方的 overlay 座位（与本机文件卡 / 选区编辑卡同一排），不在工具区 ToolArea 里
+  // 另起一块。原因：`ComposerEditSurface` 的 resizeEditor 靠
+  // `anchor.closest('[data-composer-card]')` 拿宿主输入框卡片算高度——只有渲染在
+  // overlay 座位（宿主把 overlay 渲染进 `[data-composer-card]` 内部）才拿得到；
+  // 之前在 ToolArea 里渲染，anchor 落在 `[data-chat-tools-session]` 里，
+  // closest 找不到 composer-card，resizeEditor 拿不到高度参照，编辑卡塌成小框。
+  // 注册 id `chat-power-tabbed-edit`（order 24，排在选区编辑卡之后）。
+  try {
+    const overlayHost = slots as unknown as OverlaySlotHost
+    const disposeTabbed = overlayHost.inject('conversation.input.overlay', () =>
+      overlayHost.register(
+        { name: 'conversation.input.overlay', id: 'chat-power-tabbed-edit', order: 24, locale: NAMESPACE },
+        (props: { sessionId?: string }) => {
+          // overlay 座位按会话作用域渲染：props.sessionId 由座位给；读不到时回退
+          // 当前会话（与 selection-edit-card 同款）。
+          const id = props.sessionId ?? currentSessionIdFromDom()
+          // 该会话没有 file-edit 标签时不渲染（订阅 toolsState 自动重渲染）。
+          const s = useSyncExternalStore(toolsState.subscribe, () => toolsState.get(id ?? ''), () => toolsState.get(id ?? ''))
+          const hasFileEdit = s.tabs.some(tab => tab.kind === 'file-edit')
+          if (!id || !hasFileEdit) return null
+          return createElement(TabbedEditSurface, {
+            sessionId: id,
+            shellOf: (sessionId: string) => {
+              try { return (ctx.get('conversation') as any)?.input?.shell?.(sessionId) } catch { return undefined }
+            },
+          })
+        },
+      )) as () => void
+    if (typeof ctx.effect === 'function') ctx.effect(() => disposeTabbed, 'dsh-chat-power: tabbed edit surface')
+  } catch (error) {
+    if (typeof console !== 'undefined') console.warn(`[dsh-chat-power] tabbed edit surface: registration failed — ${error instanceof Error ? error.message : String(error)}`)
   }
 }
