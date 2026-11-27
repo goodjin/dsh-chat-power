@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { acquireComposerHeader } from './composer-header-mount.ts'
-import { getComposerEdit, subscribeComposerEdit } from './composer-edit-state.ts'
+import { subscribeComposerEdit, activeComposerEditOf } from './composer-edit-state.ts'
 import { readShortcuts, writeShortcuts, type ComposerShortcut } from './composer-shortcuts.ts'
 import type { PluginContext } from './index.ts'
 import { createMarkdownTurnReaders } from './markdown-turn-sources.ts'
@@ -30,7 +30,7 @@ export function ComposerHeader({ sessionId, actions, canSend = false, canFork = 
 }) {
   const anchor = useRef<HTMLSpanElement>(null)
   const [head, setHead] = useState<HTMLElement | null>(null)
-  const editing = useSyncExternalStore(subscribeComposerEdit, () => getComposerEdit(sessionId))
+  const editing = useSyncExternalStore(subscribeComposerEdit, () => activeComposerEditOf(sessionId) !== undefined)
   const [now, setNow] = useState(() => new Date())
   const [open, setOpen] = useState(false)
   const [adding, setAdding] = useState(false)

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { ComposerHeader } from '../src/composer-header.tsx'
 import { acquireComposerHeader } from '../src/composer-header-mount.ts'
 import { readShortcuts, SHORTCUT_KEY } from '../src/composer-shortcuts.ts'
-import { openComposerEdit, closeComposerEdit } from '../src/composer-edit-state.ts'
+import { openComposerEdit, closeComposerEdit, legacyTabIdOf } from '../src/composer-edit-state.ts'
 
 afterEach(() => { document.body.innerHTML = ''; localStorage.clear(); vi.useRealTimers() })
 it('卡内共享标题、快捷新增删除持久化、发送与分叉绑定当前会话，保留草稿节点', async () => {
@@ -67,12 +67,12 @@ it('卡内共享标题、快捷新增删除持久化、发送与分叉绑定当�
     // 编辑模式与普通模式共享一个 mount；退出后常驻标题恢复。
     const editMount = acquireComposerHeader(card)
     expect(card.querySelectorAll('[data-chat-power-composer-header]')).toHaveLength(1)
-    await act(async () => { openComposerEdit({ sessionId: 's', title: '编辑副本', text: '内容', send }) })
+    await act(async () => { openComposerEdit({ tabId: legacyTabIdOf('s'), sessionId: 's', title: '编辑副本', text: '内容', send }) })
     expect(card.querySelector('.chat-power-composer-title')).toBeNull()
     editMount.release()
-    await act(async () => closeComposerEdit('s'))
+    await act(async () => closeComposerEdit(legacyTabIdOf('s')))
     expect(card.querySelector('.chat-power-composer-title')).not.toBeNull()
-  } finally { await act(async () => root.unmount()); closeComposerEdit('s') }
+  } finally { await act(async () => root.unmount()); closeComposerEdit(legacyTabIdOf('s')) }
   expect(card.querySelector('[data-chat-power-composer-header]')).toBeNull()
   expect(input.parentElement).toBe(card)
 })

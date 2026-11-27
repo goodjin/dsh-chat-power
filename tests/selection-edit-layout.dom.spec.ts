@@ -9,7 +9,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 }))
 import { BIG_CLASS } from '../src/expand-editor.tsx'
 import { ComposerEditSurface, ComposerEditNewSession } from '../src/composer-edit.tsx'
-import { openComposerEdit, closeComposerEdit } from '../src/composer-edit-state.ts'
+import { openComposerEdit, closeComposerEdit, legacyTabIdOf } from '../src/composer-edit-state.ts'
 it.each([[false, false], [true, false], [false, true], [true, true]])('fills viewport and restores draft (expanded=%s, file=%s)', async (wasExpanded, file) => {
   document.body.innerHTML = '<main data-conversation-content><div data-conversation-scroll><article>回答</article><footer data-composer-seat><div data-composer-card><div id="overlay"></div><div data-input-scroll><div data-composer-input contenteditable="true"></div></div><div id="native-row"><button id="model">模型</button><span id="right"></span><button id="native-send">发送</button><span id="info">输入框信息</span></div></div></footer></div></main>'
   const style = document.createElement('style')
@@ -37,8 +37,8 @@ it.each([[false, false], [true, false], [false, true], [true, true]])('fills vie
   nativeSend.addEventListener('click', nativeClick)
   const reveal = vi.fn()
   try {
-    openComposerEdit({ sessionId: 'dom-edit', title: 'example.ts', text: '\tconst n = 1\n', send: vi.fn(), ...(file ? { save: vi.fn(), reveal } : {}) })
-    act(() => root.render(createElement(ComposerEditSurface, { sessionId: 'dom-edit', shellOf: () => host })))
+    openComposerEdit({ tabId: legacyTabIdOf('dom-edit'), sessionId: 'dom-edit', title: 'example.ts', text: '\tconst n = 1\n', send: vi.fn(), ...(file ? { save: vi.fn(), reveal } : {}) })
+    act(() => root.render(createElement(ComposerEditSurface, { tabId: legacyTabIdOf('dom-edit'), sessionId: 'dom-edit', shellOf: () => host })))
     expect(document.querySelector('[data-composer-input]')).toBe(input)
     expect(document.querySelector('textarea')).toBeNull()
     expect(document.querySelector('[data-composer-card]')?.classList.contains(BIG_CLASS)).toBe(true)
@@ -46,7 +46,7 @@ it.each([[false, false], [true, false], [false, true], [true, true]])('fills vie
     expect(document.querySelector('[data-compose-editing-seat]')).toBeNull()
     expect(input.textContent).toBe('\tconst n = 1\n')
     expect(document.querySelector('[data-compose-edit-head]')?.textContent).toContain('example.ts')
-    act(() => footerRoot.render(createElement(ComposerEditNewSession, { sessionId: 'dom-edit', useInput: select => select(host.snapshot) })))
+    act(() => footerRoot.render(createElement(ComposerEditNewSession, { tabId: legacyTabIdOf('dom-edit'), sessionId: 'dom-edit', useInput: select => select(host.snapshot) })))
     expect(document.querySelector('[data-compose-send]')).toBeNull()
     expect(document.getElementById('native-row')).toBe(nativeRow)
     expect(getComputedStyle(nativeRow).display).toBe('flex')
@@ -87,7 +87,7 @@ it.each([[false, false], [true, false], [false, true], [true, true]])('fills vie
     expect(document.querySelector('[data-composer-card]')?.classList.contains(BIG_CLASS)).toBe(wasExpanded)
     expect(document.querySelector('[data-compose-edit-head]')).toBeNull()
   } finally {
-    act(() => { footerRoot.unmount(); root.unmount() }); closeComposerEdit('dom-edit'); document.body.replaceChildren()
+    act(() => { footerRoot.unmount(); root.unmount() }); closeComposerEdit(legacyTabIdOf('dom-edit')); document.body.replaceChildren()
   }
 })
 
@@ -107,8 +107,8 @@ it('编辑副本复制成功短暂变勾，复制失败不显示成功，退出�
   const root = createRoot(document.getElementById('overlay')!)
   const shellOf = () => shell
   try {
-    openComposerEdit({ sessionId: 'copy-edit', title: '回答副本', text: '回答', send: vi.fn() })
-    act(() => root.render(createElement(ComposerEditSurface, { sessionId: 'copy-edit', shellOf })))
+    openComposerEdit({ tabId: legacyTabIdOf('copy-edit'), sessionId: 'copy-edit', title: '回答副本', text: '回答', send: vi.fn() })
+    act(() => root.render(createElement(ComposerEditSurface, { tabId: legacyTabIdOf('copy-edit'), sessionId: 'copy-edit', shellOf })))
     shell.setDraft('修改后的回答')
     const button = document.querySelector<HTMLButtonElement>('[data-compose-copy]')!
     const originalLabel = button.getAttribute('aria-label')
@@ -129,12 +129,12 @@ it('编辑副本复制成功短暂变勾，复制失败不显示成功，退出�
     writeText.mockImplementationOnce(() => new Promise<void>(done => { resolve = done }))
     await act(async () => { button.click() })
     expect(button.disabled).toBe(true)
-    act(() => closeComposerEdit('copy-edit'))
+    act(() => closeComposerEdit(legacyTabIdOf('copy-edit')))
     await act(async () => { resolve() })
     expect(document.querySelector('[data-compose-copy]')).toBeNull()
     expect(input.textContent).toBe('原草稿')
   } finally {
-    act(() => root.unmount()); closeComposerEdit('copy-edit')
+    act(() => root.unmount()); closeComposerEdit(legacyTabIdOf('copy-edit'))
     if (oldClipboard) Object.defineProperty(navigator, 'clipboard', oldClipboard)
     else Reflect.deleteProperty(navigator, 'clipboard')
     vi.useRealTimers(); document.body.replaceChildren()

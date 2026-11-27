@@ -1,7 +1,23 @@
-/** One editing transaction per session. The host remains the only text editor. */
+/**
+ * 文件编辑事务：按「标签（tabId）」而非「会话」持有。
+ *
+ * 多标签编辑（2026-11-27 起）之前，一个会话同时只能编辑一个文件——编辑卡在
+ * 「每会话单事务」上运行：`openComposerEdit` 用 sessionId 去重，`entries` /
+ * `bindings` 都以 sessionId 为键。改成多标签后，每个 file-edit 标签是独立
+ * 事务：标签 id（`toolsState` 开标签时生成）就是事务 id，宿主输入框同一时刻
+ * 只被**活动标签**接管（`attachComposerEdit(tabId, shell)`），非活动标签用
+ * 独立文本域维持草稿（见 tabbed-edit-surface.tsx）。
+ *
+ * 兼容性：`openComposerEdit` 仍接受旧的 `{ sessionId }` 形状——内部自动生成
+ * 一个 tabId（`legacy-<sessionId>`），等所有调用方改完再删。
+ */
 import { editingViewOf, restoreEditingView } from './editing-view.ts'
 import { toolsState } from './tools-state.ts'
 import { currentEditingPath } from './current-editing-path.ts'
+/** 旧 sessionId 调用方的兼容 tabId 前缀：每会话至多一条兼容事务。 */
+export const LEGACY_TAB_PREFIX = 'legacy-'
+/** 旧 sessionId 形状调用方的兼容事务 id（每会话至多一条）。 */
+export const legacyTabIdOf = (sessionId: string): string => `${LEGACY_TAB_PREFIX}${sessionId}`
 export interface EditShell {
   readonly draftSnapshot?: unknown
   readonly snapshot: { draft: string; phase: string; notice?: { level: string } }
@@ -9,7 +25,8 @@ export interface EditShell {
   setDraft(value: any): void
 }
 export interface ComposerEditRequest {
-  sessionId: string
+  sessionId?: string
+  tabId?: string
   title: string
   text: string
   send(text: string, target: 'current' | 'new'): Promise<void>
@@ -19,36 +36,72 @@ export interface ComposerEditRequest {
   /** 工作区相对路径：打开时写入「当前编辑文件」共享状态，关闭时清除。 */
   path?: string
 }
+/** 内部统一形状：tabId 与 sessionId 都必带。 */
+interface NormalizedEditRequest {
+  sessionId: string
+  tabId: string
+  title: string
+  text: string
+  send(text: string, target: 'current' | 'new'): Promise<void>
+  save?(text: string): Promise<void>
+  reveal?(): Promise<void> | void
+  onClose?(): void
+  path?: string
+}
 export interface ComposerEdit {
-  request: ComposerEditRequest
+  request: NormalizedEditRequest
   text: string
   pending: boolean
   nativePending?: boolean
   notice: string
   /** 打开编辑前激活的工具标签（工作区文件 / 浏览器 / 终端…）：关闭时还回去。 */
   editingView?: string
+  /** 所属会话：多标签下「切回对话」等按会话算。 */
+  sessionId: string
 }
 const entries = new Map<string, ComposerEdit>()
 const bindings = new Map<string, { shell: EditShell; backup: unknown; stop?: () => void }>()
+/** 每会话当前活动的编辑标签 id；没有活动标签（或活动标签不是编辑事务）为 undefined。 */
+const activeTabs = new Map<string, string>()
 const listeners = new Set<() => void>()
 const publish = () => { for (const listener of listeners) listener() }
 export const subscribeComposerEdit = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 export const getComposerEdit = (id: string) => entries.get(id)
+/** 某会话当前活动的编辑事务 id（没有为 undefined）。 */
+export const activeComposerEditOf = (sessionId: string): string | undefined => {
+  const tabId = activeTabs.get(sessionId)
+  return tabId !== undefined && entries.has(tabId) ? tabId : undefined
+}
 function patch(id: string, update: Partial<ComposerEdit>) {
   const entry = entries.get(id)
   if (entry) { entries.set(id, { ...entry, ...update }); publish() }
 }
+/** 兼容旧调用方：只有 sessionId 时自动生成 tabId（每会话至多一条兼容事务）。 */
+function normalizeRequest(request: ComposerEditRequest): NormalizedEditRequest {
+  if (request.tabId !== undefined) {
+    const sessionId = request.sessionId ?? ''
+    return { ...request, sessionId, tabId: request.tabId }
+  }
+  const sessionId = request.sessionId ?? ''
+  return { ...request, sessionId, tabId: legacyTabIdOf(sessionId) }
+}
+/** 活动标签 = 当前活动的编辑事务（没有则 undefined）。 */
+function activeTabId(sessionId: string): string | undefined {
+  const tabId = activeTabs.get(sessionId)
+  if (tabId !== undefined && entries.has(tabId)) return tabId
+  return undefined
+}
+/** 打开编辑会切回对话那一格（编辑卡挂在输入框上方）；先记住切走前的那一格，
+ * 关闭时还回去——否则在工作区文件里打开编辑、关掉后停在对话。 */
 export function openComposerEdit(request: ComposerEditRequest): boolean {
-  if (entries.has(request.sessionId)) return false
-  // 打开编辑会切回对话那一格（编辑卡挂在输入框上方）；先记住切走前的那一格，
-  // 关闭时还回去——否则在工作区文件里打开编辑、关掉后停在对话。
-  const editingView = editingViewOf(toolsState, request.sessionId)
-  entries.set(request.sessionId, { request, text: request.text, pending: false, notice: '', editingView })
-  // 当前编辑文件路径提到共享状态：会话区树与右侧栏树的 currentPath 都订阅它，
-  // 两侧高亮天然一致（见 current-editing-path.ts 的说明）。
-  currentEditingPath.set(request.sessionId, request.path)
+  const normalized = normalizeRequest(request)
+  if (entries.has(normalized.tabId)) return false
+  const editingView = editingViewOf(toolsState, normalized.sessionId)
+  entries.set(normalized.tabId, { request: normalized, text: normalized.text, pending: false, notice: '', editingView, sessionId: normalized.sessionId })
+  activeTabs.set(normalized.sessionId, normalized.tabId)
+  currentEditingPath.set(normalized.sessionId, normalized.tabId, normalized.path)
   publish()
-  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('chat-power:selection-edit-open', { detail: { sessionId: request.sessionId } }))
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('chat-power:selection-edit-open', { detail: { sessionId: normalized.sessionId } }))
   return true
 }
 /** Suspend on navigation and restore the original semantic draft, retaining the edit. */
@@ -75,6 +128,8 @@ export function attachComposerEdit(id: string, shell: EditShell): void {
   }
   const binding: { shell: EditShell; backup: unknown; stop?: () => void } = { shell, backup }
   bindings.set(id, binding)
+  // 绑定成功即成为活动标签：宿主输入框被它接管。
+  activeTabs.set(entry.sessionId, id)
   let sending = false
   binding.stop = shell.state?.subscribe(() => {
     const snapshot = shell.snapshot
@@ -98,26 +153,34 @@ export function attachComposerEdit(id: string, shell: EditShell): void {
 /**
  * 关掉编辑。
  *
- * @param id - 会话 id。
- * @param reason - 关闭原因：`cancel` 是用户主动退出编辑（把工具区落点还回去），
+ * @param id - 标签 id（旧调用方传 sessionId 时按兼容规则解析到兼容事务）。
+ * @param reason 关闭原因：`cancel` 是用户主动退出编辑（把工具区落点还回去），
  *   `sent` 是发送成功/宿主收下了草稿（消息进了对话，落点留在对话）。
  */
 export function closeComposerEdit(id: string, reason: 'cancel' | 'sent' = 'cancel'): void {
   const entry = entries.get(id)
   if (!entry || entry.pending || entry.nativePending) return
+  const sessionId = entry.sessionId
   try { detachComposerEdit(id) } catch (error) {
     patch(id, { notice: `恢复原草稿失败，请重试：${String(error)}` })
     return
   }
   entries.delete(id)
-  currentEditingPath.set(id, undefined)
+  currentEditingPath.set(sessionId, id, undefined)
+  // 活动标签被关掉时，活动编辑事务指针让给同会话剩下的另一条（没有则清掉）。
+  if (activeTabId(sessionId) === id) activeTabs.delete(sessionId)
   publish()
   try { entry.request.onClose?.() } catch (error) { console.warn('[chat-power] editor close:', error) }
   // 主动退出编辑：回到打开前的那一格（工作区文件等），别停在对话。
-  if (reason === 'cancel') restoreEditingView(toolsState, id, entry.editingView)
+  if (reason === 'cancel') restoreEditingView(toolsState, sessionId, entry.editingView)
 }
 export function composerEditText(id: string): string {
   return bindings.get(id)?.shell.snapshot.draft ?? entries.get(id)?.text ?? ''
+}
+/** 写回草稿（非活动标签的独立文本域用）：只改 text、不动 pending。 */
+export function setComposerEditText(id: string, text: string): void {
+  const entry = entries.get(id)
+  if (entry && entry.text !== text) patch(id, { text })
 }
 export function setComposerEditNotice(id: string, notice: string) { patch(id, { notice }) }
 export async function performComposerEdit(id: string, action: 'current' | 'new' | 'save' | 'reveal'): Promise<void> {

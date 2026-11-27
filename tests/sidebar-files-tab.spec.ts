@@ -180,7 +180,11 @@ describe('点文件开编辑卡（测试点 2）', () => {
     const { getComposerEdit } = await import('../src/composer-edit-state.ts')
     // 读文件 → openComposerEdit 是异步链，给足时间。
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
-    expect(getComposerEdit('s1')).toBeDefined()
+    // 多标签编辑下编辑事务按 tabId 持有：标签条里有 file-edit 标签、它的编辑事务存在。
+    const { toolsState } = await import('../src/tools-state.ts')
+    const fileEditTab = toolsState.get('s1').tabs.find(t => t.kind === 'file-edit')
+    expect(fileEditTab).toBeDefined()
+    expect(getComposerEdit(fileEditTab!.id)).toBeDefined()
     // 不走 openResource / openTab。
     expect(openResource).not.toHaveBeenCalled()
     expect(openTab).not.toHaveBeenCalled()
@@ -378,23 +382,37 @@ describe('remote 注入（回归：bodyProps.remote 缺失）', () => {
 describe('当前编辑路径（测试点 4）', () => {
   it('openComposerEdit 打开时写入 currentEditingPath，closeComposerEdit 关闭时清除', () => {
     const sid = 'test-session-' + Math.random().toString(36).slice(2)
-    const opened = openComposerEdit({ sessionId: sid, title: 'a.md', text: 'x', path: 'a.md',
+    const tabId = 'tab-' + Math.random().toString(36).slice(2)
+    const opened = openComposerEdit({ sessionId: sid, tabId, title: 'a.md', text: 'x', path: 'a.md',
       send: async () => {}, save: async () => {} })
     expect(opened).toBe(true)
-    expect(currentEditingPath.get(sid)).toBe('a.md')
-    closeComposerEdit(sid)
-    expect(currentEditingPath.get(sid)).toBeUndefined()
+    expect(currentEditingPath.get(sid, tabId)).toBe('a.md')
+    expect(currentEditingPath.activePathOf(sid)).toBe('a.md')
+    closeComposerEdit(tabId)
+    expect(currentEditingPath.get(sid, tabId)).toBeUndefined()
+    expect(currentEditingPath.activePathOf(sid)).toBeUndefined()
   })
 
-  it('currentEditingPath 按会话隔离', () => {
-    currentEditingPath.set('sA', 'a.md')
-    currentEditingPath.set('sB', 'b.md')
-    expect(currentEditingPath.get('sA')).toBe('a.md')
-    expect(currentEditingPath.get('sB')).toBe('b.md')
-    currentEditingPath.set('sA', undefined)
-    expect(currentEditingPath.get('sA')).toBeUndefined()
-    expect(currentEditingPath.get('sB')).toBe('b.md')
-    currentEditingPath.set('sB', undefined)
+  it('currentEditingPath 按会话隔离，多标签下 activePathOf 取活动标签', () => {
+    const sA = 'sA-' + Math.random().toString(36).slice(2)
+    const sB = 'sB-' + Math.random().toString(36).slice(2)
+    const tabA1 = 'tabA1-' + Math.random().toString(36).slice(2)
+    const tabA2 = 'tabA2-' + Math.random().toString(36).slice(2)
+    currentEditingPath.set(sA, tabA1, 'a.md')
+    currentEditingPath.set(sB, 'tabB1', 'b.md')
+    expect(currentEditingPath.get(sA, tabA1)).toBe('a.md')
+    expect(currentEditingPath.get(sB, 'tabB1')).toBe('b.md')
+    // 活动标签 = 最后写入的那条（openComposerEdit 的顺序：先 A1 后 A2）。
+    currentEditingPath.set(sA, tabA2, 'a2.md')
+    expect(currentEditingPath.activePathOf(sA)).toBe('a2.md')
+    // 清掉活动标签后退回上一条。
+    currentEditingPath.set(sA, tabA2, undefined)
+    expect(currentEditingPath.activePathOf(sA)).toBe('a.md')
+    expect(currentEditingPath.activePathOf(sB)).toBe('b.md')
+    currentEditingPath.set(sA, tabA1, undefined)
+    expect(currentEditingPath.activePathOf(sA)).toBeUndefined()
+    expect(currentEditingPath.activePathOf(sB)).toBe('b.md')
+    currentEditingPath.set(sB, 'tabB1', undefined)
   })
 })
 
