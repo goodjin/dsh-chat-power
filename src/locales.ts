@@ -39,6 +39,12 @@ export type ChatPowerLocaleKey =
   | 'markdownTurn.filesCollapseAria' | 'markdownTurn.openFile'
   | 'markdownTurn.localFileHeader' | 'markdownTurn.localFileTooLarge'
   | 'markdownTurn.copyAll'
+  | 'markdownTurn.modePreview' | 'markdownTurn.modeSource' | 'markdownTurn.modeWysiwyg'
+  | 'markdownTurn.modeSwitch' | 'markdownTurn.editBlock' | 'markdownTurn.editWhole'
+  | 'markdownTurn.editCopy' | 'markdownTurn.apply' | 'markdownTurn.unsaved'
+  | 'markdownTurn.leavePrompt' | 'markdownTurn.leaveDiscard' | 'markdownTurn.leaveStay'
+  | 'markdownTurn.hintSource' | 'markdownTurn.hintWysiwyg'
+  | 'markdownTurn.inlineBusy' | 'markdownTurn.inlineTooBig' | 'markdownTurn.empty'
   | 'compose.sendCurrent' | 'compose.sendNewSession' | 'compose.copyHint'
   | 'compose.copy' | 'compose.save' | 'compose.saveSaved' | 'compose.saveFailed'
   | 'selection.sendToChat'
@@ -136,6 +142,23 @@ export const zh: Record<ChatPowerLocaleKey, string> = {
   'markdownTurn.localFileHeader': '以下为本机文件 {name} 的内容：',
   'markdownTurn.localFileTooLarge': '文件超过 5 MB，没有打开',
   'markdownTurn.copyAll': '复制全文',
+  'markdownTurn.modePreview': '预览',
+  'markdownTurn.modeSource': '源码',
+  'markdownTurn.modeWysiwyg': '所见即所得',
+  'markdownTurn.modeSwitch': '切换阅读方式',
+  'markdownTurn.editBlock': '编辑这段',
+  'markdownTurn.editWhole': '编辑整篇',
+  'markdownTurn.editCopy': '编辑副本',
+  'markdownTurn.apply': '应用',
+  'markdownTurn.unsaved': '未应用',
+  'markdownTurn.leavePrompt': '有未应用的修改，要放弃并离开吗？',
+  'markdownTurn.leaveDiscard': '放弃并离开',
+  'markdownTurn.leaveStay': '继续编辑',
+  'markdownTurn.hintSource': '源码编辑中',
+  'markdownTurn.hintWysiwyg': '所见即所得编辑中',
+  'markdownTurn.inlineBusy': '请先完成当前编辑',
+  'markdownTurn.inlineTooBig': '文档较长，请用编辑按钮到大编辑区修改',
+  'markdownTurn.empty': '文件是空的',
   'compose.sendCurrent': '发送到当前会话',
   'compose.sendNewSession': '新建会话',
   'compose.copyHint': '这里编辑的是发送副本，原文件不会被改动',
@@ -288,6 +311,23 @@ export const en: Record<ChatPowerLocaleKey, string> = {
   'markdownTurn.localFileHeader': 'Below is the content of local file {name}:',
   'markdownTurn.localFileTooLarge': 'The file exceeds 5 MB and was not opened',
   'markdownTurn.copyAll': 'Copy all',
+  'markdownTurn.modePreview': 'Preview',
+  'markdownTurn.modeSource': 'Source',
+  'markdownTurn.modeWysiwyg': 'Visual',
+  'markdownTurn.modeSwitch': 'Switch view',
+  'markdownTurn.editBlock': 'Edit this section',
+  'markdownTurn.editWhole': 'Edit whole document',
+  'markdownTurn.editCopy': 'Edit a copy',
+  'markdownTurn.apply': 'Apply',
+  'markdownTurn.unsaved': 'Unapplied',
+  'markdownTurn.leavePrompt': 'You have unapplied changes. Leave without applying?',
+  'markdownTurn.leaveDiscard': 'Discard and leave',
+  'markdownTurn.leaveStay': 'Keep editing',
+  'markdownTurn.hintSource': 'Editing source',
+  'markdownTurn.hintWysiwyg': 'Editing visually',
+  'markdownTurn.inlineBusy': 'Finish the current edit first',
+  'markdownTurn.inlineTooBig': 'This document is long. Use the edit button for the large editor.',
+  'markdownTurn.empty': 'This file is empty',
   'compose.sendCurrent': 'Send to current conversation',
   'compose.sendNewSession': 'New session',
   'compose.copyHint': 'You are editing a copy to send; the original stays unchanged.',
