@@ -45,6 +45,7 @@ export type ChatPowerLocaleKey =
   | 'markdownTurn.leavePrompt' | 'markdownTurn.leaveDiscard' | 'markdownTurn.leaveStay'
   | 'markdownTurn.hintSource' | 'markdownTurn.hintWysiwyg'
   | 'markdownTurn.inlineBusy' | 'markdownTurn.inlineTooBig' | 'markdownTurn.empty'
+  | 'markdownTurn.groupLeave'
   | 'compose.sendCurrent' | 'compose.sendNewSession' | 'compose.copyHint'
   | 'compose.copy' | 'compose.save' | 'compose.saveSaved' | 'compose.saveFailed'
   | 'selection.sendToChat'
@@ -159,6 +160,7 @@ export const zh: Record<ChatPowerLocaleKey, string> = {
   'markdownTurn.inlineBusy': '请先完成当前编辑',
   'markdownTurn.inlineTooBig': '文档较长，请用编辑按钮到大编辑区修改',
   'markdownTurn.empty': '文件是空的',
+  'markdownTurn.groupLeave': '还有未应用的修改，本轮文件先不收起',
   'compose.sendCurrent': '发送到当前会话',
   'compose.sendNewSession': '新建会话',
   'compose.copyHint': '这里编辑的是发送副本，原文件不会被改动',
@@ -328,6 +330,7 @@ export const en: Record<ChatPowerLocaleKey, string> = {
   'markdownTurn.inlineBusy': 'Finish the current edit first',
   'markdownTurn.inlineTooBig': 'This document is long. Use the edit button for the large editor.',
   'markdownTurn.empty': 'This file is empty',
+  'markdownTurn.groupLeave': 'Unapplied edits are still open, so this turn’s files stay expanded',
   'compose.sendCurrent': 'Send to current conversation',
   'compose.sendNewSession': 'New session',
   'compose.copyHint': 'You are editing a copy to send; the original stays unchanged.',

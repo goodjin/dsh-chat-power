@@ -5,6 +5,7 @@ import {
   releaseInlineEdit,
   replaceMarkdownBlock,
   resetInlineEditClaims,
+  resolvePickedBlock,
   splitMarkdownBlocks,
 } from '../src/inline-edit.ts'
 
@@ -39,6 +40,8 @@ describe('文档卡段落切分', () => {
     expect(blockIndexForSelection(source, '第一段甲\n\n第二段乙')).toBe('multi')
     expect(blockIndexForSelection(source, '没有这段')).toBeNull()
     expect(blockIndexForSelection(source, '   ')).toBeNull()
+    expect(resolvePickedBlock(1, 'multi')).toBe(1)
+    expect(resolvePickedBlock(null, 0)).toBe(0)
   })
 
   it('同一会话同时只占一份编辑', () => {

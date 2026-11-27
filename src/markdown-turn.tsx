@@ -15,7 +15,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } 
 import type { ReactNode } from 'react'
 import { CodeBlock, FileTypeIcon, HoverCard, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular, IconNewChatOutlineRegular, IconSendOutlineRegular, IconWarningOutlineRegular, MarkdownText, Toast, classifyFileType, languageForPath } from '@deepseek-ai/dsh-client-ui-primitives'
 import { FileOpenSplit } from './markdown-turn-open.tsx'
-import { getFileState, getFilesOpen, setActiveFilePath, setFilesCount, subscribeActiveFilePath, subscribeFilesOpen, toggleFileOpen } from './markdown-turn-active.ts'
+import { getFileState, getFilesOpen, setActiveFilePath, setFilesCloseGuard, setFilesCount, subscribeActiveFilePath, subscribeFilesOpen, toggleFileOpen } from './markdown-turn-active.ts'
 import type { MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives'
 import { fallbackT, NAMESPACE } from './locales.ts'
 import type { RuntimeT } from './locales.ts'
@@ -38,8 +38,11 @@ import { saveWorkspaceText } from './workspace-save.ts'
 import {
   blockIndexForSelection,
   claimInlineEdit,
+  hasDirtyInlineEdit,
   releaseInlineEdit,
   replaceMarkdownBlock,
+  resolvePickedBlock,
+  setInlineEditDirty,
   splitMarkdownBlocks,
 } from './inline-edit.ts'
 import type { MarkdownCardMode } from './inline-edit.ts'
@@ -443,7 +446,12 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
   const readyText = body.kind === 'ready' ? body.text : ''
   textRef.current = readyText
   const dirty = inlineEdit !== null && inlineEdit.draft !== inlineEdit.origin
+  useEffect(() => {
+    setInlineEditDirty(sessionId, path, dirty)
+    return () => { setInlineEditDirty(sessionId, path, false) }
+  }, [sessionId, path, dirty])
   const stopEditing = (): void => {
+    setInlineEditDirty(sessionId, path, false)
     setInlineEdit(null)
     setCardMode('preview')
     setInlineError(null)
@@ -514,6 +522,7 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
     }
     const text = body.text
     guarded(() => {
+      releaseInlineEdit(sessionId, path)
       if (refuseIfBusy()) return
       setContextMenu(false)
       setSelBar(null)
@@ -536,6 +545,7 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
     if (inlineEdit?.scope === 'block' && inlineEdit.blockIndex === index) return
     const origin = block.text
     guarded(() => {
+      releaseInlineEdit(sessionId, path)
       if (refuseIfBusy()) return
       setContextMenu(false)
       setSelBar(null)
@@ -551,9 +561,13 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
   const onDraft = (value: string): void => {
     setInlineEdit(current => current === null ? current : { ...current, draft: value })
   }
-  /** 源码应用写整篇；段落应用先换回那一段再写整篇。失败留在编辑里。不发送。 */
+  /** 源码应用写整篇；段落应用先换回那一段再写整篇。失败留在编辑里。不发送。截断的残篇不许写回。 */
   const applyInline = (): void => {
     if (inlineEdit === null || body.kind !== 'ready' || savingRef.current) return
+    if (body.truncated) {
+      setInlineError(t('markdownTurn.inlineTooBig'))
+      return
+    }
     const next = inlineEdit.scope === 'block' && inlineEdit.blockIndex !== null
       ? replaceMarkdownBlock(body.text, inlineEdit.blockIndex, inlineEdit.draft)
       : inlineEdit.draft
@@ -622,13 +636,12 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
       const focusEl = focusNode instanceof Element ? focusNode : focusNode?.parentElement ?? null
       const anchorMark = anchorEl?.closest('[data-md-block]')
       const focusMark = focusEl?.closest('[data-md-block]') ?? anchorMark
-      if (anchorMark !== null && anchorMark !== undefined && focusMark !== null && focusMark !== undefined) {
-        const start = Number(anchorMark.getAttribute('data-md-block'))
-        const end = Number(focusMark.getAttribute('data-md-block'))
-        setPickedBlock(start === end ? start : 'multi')
-      } else {
-        setPickedBlock(blockIndexForSelection(textRef.current, text))
-      }
+      const marked = anchorMark !== null && anchorMark !== undefined && focusMark !== null && focusMark !== undefined
+        ? (Number(anchorMark.getAttribute('data-md-block')) === Number(focusMark.getAttribute('data-md-block'))
+          ? Number(anchorMark.getAttribute('data-md-block'))
+          : 'multi' as const)
+        : null
+      setPickedBlock(resolvePickedBlock(marked, blockIndexForSelection(textRef.current, text)))
     }
     const onDown = (event: MouseEvent): void => {
       const target = event.target as Element | null
@@ -698,7 +711,7 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
       </span>
       <button type="button" className={css.iconButton} data-edit-toggle=""
         aria-label={t('markdownTurn.edit')} title={t('markdownTurn.edit')}
-        onClick={() => window.dispatchEvent(new CustomEvent('chat-power:edit-workspace', { detail: { sessionId, path } }))}>
+        onClick={() => { openBigEditor() }}>
         <IconEditOutlineRegular size={16} />
       </button>
       <ExpandButton open={open} label={toggleLabel} onClick={toggleOpen} />
@@ -757,8 +770,9 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
         </button>
       </p>}
       {body.kind === 'ready' && <>
-        {body.truncated && <p className={css.status}>{t('markdownTurn.truncated')}</p>}
-        {markdownFile && !body.truncated && <div className={css.modeBar} data-mode-bar="">
+        {body.truncated && <p className={css.status} data-truncated="">{t('markdownTurn.truncated')}</p>}
+        {body.truncated && markdownFile && <button type="button" className={css.inlineTool} data-inline-apply="" onClick={applyInline}>{t('markdownTurn.apply')}</button>}
+        {markdownFile && <div className={css.modeBar} data-mode-bar="">
           <div className={css.modeSwitch} role="tablist" aria-label={t('markdownTurn.modeSwitch')}>
             {CARD_MODES.map(item => (
               <button key={item} type="button" role="tab" className={css.modeBtn} data-mode-switch={item} aria-selected={cardMode === item} onClick={() => { switchMode(item) }}>
@@ -937,6 +951,16 @@ export function MarkdownTurnTail({ sessionId, turn, t, readers, onNotify }: Mark
   // 展开态与点赞栏那排的入口共享（markdown-turn-chip）：本块读态渲染列表，
   // 入口改态。默认收起——入口在点赞栏那排，本块只在展开时把列表渲染在它下方。
   const expanded = useSyncExternalStore(subscribeFilesOpen, () => id !== undefined ? getFilesOpen(id) : false, () => false)
+  const [groupHold, setGroupHold] = useState(false)
+  useEffect(() => {
+    if (id === undefined) return
+    setFilesCloseGuard(sessionId => {
+      if (!hasDirtyInlineEdit(sessionId)) return false
+      setGroupHold(true)
+      return true
+    })
+    return () => { setFilesCloseGuard(null) }
+  }, [id])
   useEffect(() => () => { releaseHeldFileTop(rootRef.current) }, [])
   useEffect(() => {
     if (id === undefined || changesSeq === undefined) {
@@ -983,6 +1007,7 @@ export function MarkdownTurnTail({ sessionId, turn, t, readers, onNotify }: Mark
     setListOpen(value => !value)
   }
   return <div ref={rootRef} className={css.root} data-files-block="" data-markdown-turn="" {...(folded ? { 'data-markdown-folded': '' } : {})}>
+    {groupHold && hasDirtyInlineEdit(id) && <p className={css.status} data-group-leave="" role="status">{translate('markdownTurn.groupLeave')}</p>}
     {shown.map(path => <MarkdownDocument key={path} sessionId={id} path={path} readers={readers} t={translate} changed={changedByPath.get(path)} seq={changesSeq} {...(onNotify === undefined ? {} : { onNotify })} />)}
     {paths.length > FOLDED_FILE_COUNT && <div className={css.edge}>
       <ExpandButton open={listOpen} label={listLabel} caption={listCount} onClick={toggleList} kind="more" />
