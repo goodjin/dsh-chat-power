@@ -605,3 +605,182 @@
   border-radius: var(--dsw-radius-xs, 2px);
   background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.2));
 }
+
+/* 正文区三态：预览 / 源码 / 所见即所得。颜色只用宿主别名。 */
+.modeBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.modeSwitch {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2));
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: var(--dsw-alias-bg-layer-1, transparent);
+}
+
+.modeBtn {
+  padding: 3px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.modeBtn + .modeBtn {
+  border-left: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.12));
+}
+
+.modeBtn[aria-selected='true'] {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12));
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.modeBtn:focus-visible,
+.inlineTool:focus-visible,
+.menuItem:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary, currentColor));
+  outline-offset: 1px;
+}
+
+.modeDirty {
+  color: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary, inherit));
+  font-size: 12px;
+}
+
+.modeHint {
+  margin: 0 0 8px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 12px;
+}
+
+.inlineError {
+  margin: 8px 0 0;
+  color: var(--dsw-alias-state-error-primary, inherit);
+  font-size: 12px;
+}
+
+.inlineEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 8px;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.15));
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.06));
+}
+
+.inlineArea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 120px;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2));
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: var(--dsw-specific-input-major, transparent);
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  font-family: var(--dsw-font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+}
+
+.inlineTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.inlineTool {
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2));
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: var(--dsw-alias-bg-layer-1, transparent);
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.inlineTool[data-inline-apply] {
+  background: var(--dsw-alias-button-info-fill, rgba(127, 127, 127, 0.3));
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  border-color: transparent;
+}
+
+.inlineTool:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.mdBlock {
+  border-radius: 4px;
+}
+
+.mdBlock:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.05));
+}
+
+.leaveBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2));
+  border-radius: var(--dsw-radius-sm, 6px);
+  background: var(--dsw-alias-bg-layer-1, transparent);
+  color: var(--dsw-alias-label-primary, inherit);
+  font-size: 12px;
+}
+
+.modeMenu {
+  position: absolute;
+  top: 36px;
+  right: 8px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2));
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-overlay, rgb(255 255 255 / 96%));
+}
+
+.menuItem {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem[aria-checked='true'] {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12));
+}
+
+.menuItem:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12));
+}
+
+.menuRule {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.15));
+}

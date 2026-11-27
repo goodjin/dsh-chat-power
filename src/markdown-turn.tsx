@@ -34,6 +34,15 @@ import {
 } from './markdown-turn-sources.ts'
 import type { MarkdownTurnReaders } from './markdown-turn-sources.ts'
 import css from './markdown-turn.module.css'
+import { saveWorkspaceText } from './workspace-save.ts'
+import {
+  blockIndexForSelection,
+  claimInlineEdit,
+  releaseInlineEdit,
+  replaceMarkdownBlock,
+  splitMarkdownBlocks,
+} from './inline-edit.ts'
+import type { MarkdownCardMode } from './inline-edit.ts'
 
 /** 和官方改动列表一样，超过这个数量先只列出这些，其余折在「全部」后面。 */
 export const FOLDED_FILE_COUNT = 4
@@ -163,6 +172,28 @@ type DocumentBody =
   | { readonly kind: 'loading' }
   | { readonly kind: 'error'; readonly message?: string }
   | { readonly kind: 'ready'; readonly text: string; readonly truncated: boolean }
+
+/** 正在改的那一份。源码改整篇，所见即所得改一段或整篇，草稿只有这一份。 */
+interface InlineEdit {
+  readonly mode: 'source' | 'wysiwyg'
+  readonly scope: 'block' | 'whole'
+  readonly blockIndex: number | null
+  readonly origin: string
+  readonly draft: string
+}
+
+/** 离开前要做的事。用对象装函数，避免被 setState 当成更新函数。 */
+interface PendingLeave {
+  readonly run: () => void
+}
+
+const CARD_MODES: readonly MarkdownCardMode[] = ['preview', 'source', 'wysiwyg']
+
+function modeLabelKey(mode: MarkdownCardMode): 'markdownTurn.modePreview' | 'markdownTurn.modeSource' | 'markdownTurn.modeWysiwyg' {
+  if (mode === 'source') return 'markdownTurn.modeSource'
+  if (mode === 'wysiwyg') return 'markdownTurn.modeWysiwyg'
+  return 'markdownTurn.modePreview'
+}
 
 function ExpandButton({ open, label, onClick, kind, caption }: {
   open: boolean
@@ -400,11 +431,151 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
     onFailure: () => { notify(t('markdownTurn.sendFailed')) },
     // eslint 不在仓库门禁内；notify 每轮重建，但内部只动 ref 与 setState，闭包安全。
   }), [sessionId, readers, t])
+  const [cardMode, setCardMode] = useState<MarkdownCardMode>('preview')
+  const [inlineEdit, setInlineEdit] = useState<InlineEdit | null>(null)
+  const [leavePrompt, setLeavePrompt] = useState<PendingLeave | null>(null)
+  const [inlineError, setInlineError] = useState<string | null>(null)
+  const [contextMenu, setContextMenu] = useState(false)
+  const [pickedBlock, setPickedBlock] = useState<number | 'multi' | null>(null)
+  const savingRef = useRef(false)
+  const textRef = useRef('')
+  const markdownFile = isMarkdownPath(path)
+  const readyText = body.kind === 'ready' ? body.text : ''
+  textRef.current = readyText
+  const dirty = inlineEdit !== null && inlineEdit.draft !== inlineEdit.origin
+  const stopEditing = (): void => {
+    setInlineEdit(null)
+    setCardMode('preview')
+    setInlineError(null)
+    setLeavePrompt(null)
+    releaseInlineEdit(sessionId, path)
+  }
+  const refuseIfBusy = (): boolean => {
+    if (claimInlineEdit(sessionId, path)) return false
+    setInlineError(t('markdownTurn.inlineBusy'))
+    return true
+  }
+  /** 有未应用修改时先在卡片里问一声，确认后才执行离开。 */
+  const guarded = (run: () => void): void => {
+    if (inlineEdit !== null && inlineEdit.draft !== inlineEdit.origin) {
+      setLeavePrompt({ run })
+      return
+    }
+    run()
+  }
+  const collapseCard = (): void => {
+    guarded(() => {
+      stopEditing()
+      holdFileTop(barRef.current)
+      if (open) toggleFileOpen(path)
+    })
+  }
   const toggleOpen = (): void => {
+    if (open) {
+      collapseCard()
+      return
+    }
     holdFileTop(barRef.current)
-    if (!open) setActiveFilePath(path)
+    setActiveFilePath(path)
     toggleFileOpen(path)
   }
+  const switchMode = (next: MarkdownCardMode): void => {
+    setContextMenu(false)
+    if (body.kind !== 'ready') return
+    if (body.truncated) {
+      setInlineError(t('markdownTurn.inlineTooBig'))
+      return
+    }
+    if (next === cardMode && (next !== 'source' || inlineEdit !== null)) return
+    const text = body.text
+    guarded(() => {
+      setInlineError(null)
+      setLeavePrompt(null)
+      if (next === 'preview') {
+        stopEditing()
+        return
+      }
+      if (next === 'source') {
+        if (refuseIfBusy()) return
+        setCardMode('source')
+        setInlineEdit({ mode: 'source', scope: 'whole', blockIndex: null, origin: text, draft: text })
+        return
+      }
+      setCardMode('wysiwyg')
+      setInlineEdit(null)
+      releaseInlineEdit(sessionId, path)
+    })
+  }
+  const beginWhole = (): void => {
+    if (body.kind !== 'ready') return
+    if (body.truncated) {
+      setInlineError(t('markdownTurn.inlineTooBig'))
+      return
+    }
+    const text = body.text
+    guarded(() => {
+      if (refuseIfBusy()) return
+      setContextMenu(false)
+      setSelBar(null)
+      setInlineError(null)
+      setCardMode('wysiwyg')
+      setInlineEdit({ mode: 'wysiwyg', scope: 'whole', blockIndex: null, origin: text, draft: text })
+    })
+  }
+  const beginBlock = (index: number): void => {
+    if (body.kind !== 'ready') return
+    if (body.truncated) {
+      setInlineError(t('markdownTurn.inlineTooBig'))
+      return
+    }
+    const block = splitMarkdownBlocks(body.text)[index]
+    if (block === undefined) {
+      beginWhole()
+      return
+    }
+    if (inlineEdit?.scope === 'block' && inlineEdit.blockIndex === index) return
+    const origin = block.text
+    guarded(() => {
+      if (refuseIfBusy()) return
+      setContextMenu(false)
+      setSelBar(null)
+      setInlineError(null)
+      setCardMode('wysiwyg')
+      setInlineEdit({ mode: 'wysiwyg', scope: 'block', blockIndex: index, origin, draft: origin })
+    })
+  }
+  const editFromSelection = (): void => {
+    if (typeof pickedBlock === 'number') beginBlock(pickedBlock)
+    else beginWhole()
+  }
+  const onDraft = (value: string): void => {
+    setInlineEdit(current => current === null ? current : { ...current, draft: value })
+  }
+  /** 源码应用写整篇；段落应用先换回那一段再写整篇。失败留在编辑里。不发送。 */
+  const applyInline = (): void => {
+    if (inlineEdit === null || body.kind !== 'ready' || savingRef.current) return
+    const next = inlineEdit.scope === 'block' && inlineEdit.blockIndex !== null
+      ? replaceMarkdownBlock(body.text, inlineEdit.blockIndex, inlineEdit.draft)
+      : inlineEdit.draft
+    const truncated = body.truncated
+    savingRef.current = true
+    void saveWorkspaceText(sessionId, path, next).then(() => {
+      setBody({ kind: 'ready', text: next, truncated })
+      stopEditing()
+    }).catch(() => {
+      setInlineError(t('compose.saveFailed'))
+    }).finally(() => {
+      savingRef.current = false
+    })
+  }
+  const openBigEditor = (): void => {
+    setContextMenu(false)
+    guarded(() => {
+      stopEditing()
+      window.dispatchEvent(new CustomEvent('chat-power:edit-workspace', { detail: { sessionId, path } }))
+    })
+  }
+  useEffect(() => () => { releaseInlineEdit(sessionId, path) }, [sessionId, path])
   const sendText = (text: string): void => {
     if (text === '') return
     void readers.sendToSession(sessionId, text)
@@ -443,15 +614,29 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
       const flow = body.querySelector('[data-markdown-flow]')
       const anchorEl = node instanceof Element ? node : node.parentElement
       const inFlow = flow !== null && anchorEl !== null && flow.contains(anchorEl)
-      const inOverlay = anchorEl !== null && anchorEl.closest('[data-comment-flow],[data-comment-box],[data-compose-box]') !== null
-      if (!inFlow || inOverlay) { setSelBar(null); return }
+      const inOverlay = anchorEl !== null && anchorEl.closest('[data-comment-flow],[data-comment-box],[data-compose-box],textarea,[data-inline-tools],[data-mode-bar],[data-leave-confirm]') !== null
+      if (!inFlow || inOverlay) { setSelBar(null); setPickedBlock(null); return }
       const text = sel.toString().trim()
       setSelBar(text === '' ? null : { text })
+      const focusNode = sel.focusNode
+      const focusEl = focusNode instanceof Element ? focusNode : focusNode?.parentElement ?? null
+      const anchorMark = anchorEl?.closest('[data-md-block]')
+      const focusMark = focusEl?.closest('[data-md-block]') ?? anchorMark
+      if (anchorMark !== null && anchorMark !== undefined && focusMark !== null && focusMark !== undefined) {
+        const start = Number(anchorMark.getAttribute('data-md-block'))
+        const end = Number(focusMark.getAttribute('data-md-block'))
+        setPickedBlock(start === end ? start : 'multi')
+      } else {
+        setPickedBlock(blockIndexForSelection(textRef.current, text))
+      }
     }
     const onDown = (event: MouseEvent): void => {
+      const target = event.target as Element | null
+      if (target?.closest?.('[data-mode-menu]') == null) setContextMenu(false)
       if (selBarRef.current?.contains(event.target as Node)) return
-      if ((event.target as Element)?.closest?.('[data-markdown-body]')) return
+      if (target?.closest?.('[data-markdown-body]')) return
       setSelBar(null)
+      setPickedBlock(null)
     }
     document.addEventListener('selectionchange', update)
     document.addEventListener('mousedown', onDown, true)
@@ -549,11 +734,15 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
         const block = markdownBlockFrom(event.target)
         hoveredRef.current = block
       }}
+      onContextMenu={(event) => {
+        if (!markdownFile || body.kind !== 'ready' || body.truncated) return
+        event.preventDefault()
+        setContextMenu(true)
+      }}
       onDoubleClick={(event) => {
         const target = event.target
-        if (target instanceof Element && target.closest('button, a')) return
-        holdFileTop(barRef.current)
-        if (open) toggleFileOpen(path)
+        if (target instanceof Element && target.closest('button, a, textarea, input, [data-leave-confirm], [data-mode-menu]')) return
+        collapseCard()
       }}
     >
       {body.kind === 'loading' && <p className={css.status}>{t('markdownTurn.loading')}</p>}
@@ -569,42 +758,112 @@ function MarkdownDocument({ sessionId, path, readers, t, onNotify, changed, seq 
       </p>}
       {body.kind === 'ready' && <>
         {body.truncated && <p className={css.status}>{t('markdownTurn.truncated')}</p>}
-        {isMarkdownPath(path)
-            ? <div className={css.markdownBody} data-markdown-flow="">
-                {segmentWithComments(body.text, comments).map((seg, si) => (
-                  <Fragment key={si}>
-                    {seg.text !== '' && <MarkdownText text={seg.text} streaming={false} labels={labels} />}
-                    {seg.comments.map(cm => (
-                      <blockquote key={cm.id} className={css.comment} data-comment-flow="">
-                        <span className={css.commentMark} title={cm.blockText}>{cm.blockText}</span>
-                        <span className={css.commentText}>{cm.comment}</span>
-                        <button type="button" className={css.commentRemove} data-comment-remove="" aria-label={t('markdownTurn.commentRemove')} onClick={() => setComments(cur => cur.filter(x => x.id !== cm.id))}>×</button>
-                      </blockquote>
-                    ))}
-                  </Fragment>
-                ))}
+        {markdownFile && !body.truncated && <div className={css.modeBar} data-mode-bar="">
+          <div className={css.modeSwitch} role="tablist" aria-label={t('markdownTurn.modeSwitch')}>
+            {CARD_MODES.map(item => (
+              <button key={item} type="button" role="tab" className={css.modeBtn} data-mode-switch={item} aria-selected={cardMode === item} onClick={() => { switchMode(item) }}>
+                {t(modeLabelKey(item))}
+              </button>
+            ))}
+          </div>
+          {dirty && <span className={css.modeDirty} data-inline-dirty="">{t('markdownTurn.unsaved')}</span>}
+        </div>}
+        {markdownFile && cardMode !== 'preview' && <p className={css.modeHint} role="status" data-mode-hint={cardMode}>
+          {t(cardMode === 'source' ? 'markdownTurn.hintSource' : 'markdownTurn.hintWysiwyg')}
+        </p>}
+        {contextMenu && <div className={css.modeMenu} data-mode-menu="" role="menu">
+          {CARD_MODES.map(item => (
+            <button key={item} type="button" role="menuitem" className={css.menuItem} data-mode-menu-item={item} aria-checked={cardMode === item} onClick={() => { switchMode(item) }}>
+              {t(modeLabelKey(item))}
+            </button>
+          ))}
+          <div className={css.menuRule} />
+          <button type="button" role="menuitem" className={css.menuItem} data-mode-menu-edit-whole="" onClick={beginWhole}>{t('markdownTurn.editWhole')}</button>
+          <button type="button" role="menuitem" className={css.menuItem} data-mode-menu-edit-copy="" onClick={openBigEditor}>{t('markdownTurn.editCopy')}</button>
+        </div>}
+        {markdownFile && cardMode === 'source' && inlineEdit !== null
+          ? <div className={css.inlineEditor} data-inline-editing="" data-inline-scope="source">
+              <textarea className={css.inlineArea} data-source-editor="" value={inlineEdit.draft} readOnly={false} onChange={event => { onDraft(event.target.value) }} />
+              <div className={css.inlineTools} data-inline-tools="source" role="toolbar">
+                <button type="button" className={css.inlineTool} data-inline-apply="" onClick={applyInline}>{t('markdownTurn.apply')}</button>
+                <button type="button" className={css.inlineTool} data-inline-cancel="" onClick={stopEditing}>{t('markdownTurn.cancel')}</button>
               </div>
-            : <CodeBlock
-                code={body.text}
-                lang={languageForPath(path)}
-                streaming={false}
-                copyLabel={t('markdownTurn.copy')}
-                copiedLabel={t('markdownTurn.copied')}
-                toolbarLabels={{
-                  codeLabel: t('markdownTurn.code'),
-                  wrapLabel: t('markdownTurn.wrap'),
-                  unwrapLabel: t('markdownTurn.unwrap'),
-                }}
-              />}
-        {<div className={css.lineTools} data-line-tools="" role="toolbar" aria-label={t('markdownTurn.sendToSession')}>
+            </div>
+          : markdownFile && cardMode === 'wysiwyg' && inlineEdit?.scope === 'whole'
+            ? <div className={css.inlineEditor} data-inline-editing="" data-inline-scope="whole">
+                <textarea className={css.inlineArea} data-block-editor="" data-whole-editor="" value={inlineEdit.draft} onChange={event => { onDraft(event.target.value) }} />
+                <div className={css.inlineTools} data-inline-tools="whole" role="toolbar">
+                  <button type="button" className={css.inlineTool} data-inline-apply="" onClick={applyInline}>{t('markdownTurn.apply')}</button>
+                  <button type="button" className={css.inlineTool} data-inline-cancel="" onClick={stopEditing}>{t('markdownTurn.cancel')}</button>
+                </div>
+              </div>
+            : markdownFile && cardMode === 'wysiwyg'
+              ? <div className={css.markdownBody} data-markdown-flow="" data-mode-body="wysiwyg">
+                  {(splitMarkdownBlocks(body.text).length > 0 ? splitMarkdownBlocks(body.text) : [{ index: 0, start: 0, end: 0, text: '' }]).map(block => (
+                    inlineEdit?.scope === 'block' && inlineEdit.blockIndex === block.index
+                      ? <div key={block.index} className={css.inlineEditor} data-inline-editing="" data-inline-scope="block">
+                          <textarea className={css.inlineArea} data-block-editor="" value={inlineEdit.draft} onChange={event => { onDraft(event.target.value) }} />
+                          <div className={css.inlineTools} data-inline-tools="block" role="toolbar">
+                            <button type="button" className={css.inlineTool} data-inline-apply="" onClick={applyInline}>{t('markdownTurn.apply')}</button>
+                            <button type="button" className={css.inlineTool} data-inline-cancel="" onClick={stopEditing}>{t('markdownTurn.cancel')}</button>
+                          </div>
+                        </div>
+                      : <div key={block.index} className={css.mdBlock} data-md-block={String(block.index)} onClick={(event) => {
+                          const sel = window.getSelection()
+                          if (sel !== null && !sel.isCollapsed && event.currentTarget.contains(sel.anchorNode)) return
+                          beginBlock(block.index)
+                        }}>
+                          {block.text === '' ? <p className={css.status}>{t('markdownTurn.empty')}</p> : <MarkdownText text={block.text} streaming={false} labels={labels} />}
+                        </div>
+                  ))}
+                </div>
+              : isMarkdownPath(path)
+                ? <div className={css.markdownBody} data-markdown-flow="">
+                    {segmentWithComments(body.text, comments).map((seg, si) => (
+                      <Fragment key={si}>
+                        {seg.text !== '' && <MarkdownText text={seg.text} streaming={false} labels={labels} />}
+                        {seg.comments.map(cm => (
+                          <blockquote key={cm.id} className={css.comment} data-comment-flow="">
+                            <span className={css.commentMark} title={cm.blockText}>{cm.blockText}</span>
+                            <span className={css.commentText}>{cm.comment}</span>
+                            <button type="button" className={css.commentRemove} data-comment-remove="" aria-label={t('markdownTurn.commentRemove')} onClick={() => setComments(cur => cur.filter(x => x.id !== cm.id))}>×</button>
+                          </blockquote>
+                        ))}
+                      </Fragment>
+                    ))}
+                  </div>
+                : <CodeBlock
+                    code={body.text}
+                    lang={languageForPath(path)}
+                    streaming={false}
+                    copyLabel={t('markdownTurn.copy')}
+                    copiedLabel={t('markdownTurn.copied')}
+                    toolbarLabels={{
+                      codeLabel: t('markdownTurn.code'),
+                      wrapLabel: t('markdownTurn.wrap'),
+                      unwrapLabel: t('markdownTurn.unwrap'),
+                    }}
+                  />}
+        {inlineError !== null && <p className={css.inlineError} data-inline-error="" role="alert">{inlineError}</p>}
+        {leavePrompt !== null && <div className={css.leaveBar} data-leave-confirm="" role="alertdialog" aria-label={t('markdownTurn.leavePrompt')}>
+          <span>{t('markdownTurn.leavePrompt')}</span>
+          <button type="button" className={css.inlineTool} data-leave-discard="" onClick={() => {
+            const run = leavePrompt.run
+            setLeavePrompt(null)
+            run()
+          }}>{t('markdownTurn.leaveDiscard')}</button>
+          <button type="button" className={css.inlineTool} data-leave-stay="" onClick={() => { setLeavePrompt(null) }}>{t('markdownTurn.leaveStay')}</button>
+        </div>}
+        {cardMode === 'preview' && <div className={css.lineTools} data-line-tools="" role="toolbar" aria-label={t('markdownTurn.sendToSession')}>
           <button type="button" className={css.lineTool} data-line-action="send" title={t('markdownTurn.sendToSession')} aria-label={t('markdownTurn.sendToSession')}><IconSendOutlineRegular size={15} /></button>
           <button type="button" className={css.lineTool} data-line-action="direct" title={t('markdownTurn.send')} aria-label={t('markdownTurn.send')}><IconEditOutlineRegular size={15} /></button>
         </div>}
-        {selBar !== null && !commenting && (
-          <div ref={selBarRef} className={css.selBar} data-selection-bar="" role="toolbar">
+        {selBar !== null && !commenting && cardMode !== 'source' && (
+          <div ref={selBarRef} className={css.selBar} data-selection-bar="" role="toolbar" onMouseDown={(event) => { event.preventDefault() }}>
             <button type="button" className={css.selBtn} data-sel-action="add" onClick={() => { setCommenting(false); setSelBar(null); openCompose() }}>{t('markdownTurn.sendToSession')}</button>
             <button type="button" className={css.selBtn} data-sel-action="direct" onClick={() => { sendText(selBar.text); setSelBar(null) }}>{t('markdownTurn.send')}</button>
             <button type="button" className={css.selBtn} data-sel-action="comment" onClick={() => { openComment() }}>{t('markdownTurn.comment')}</button>
+            {markdownFile && <button type="button" className={css.selBtn} data-edit-block="" onClick={editFromSelection}>{pickedBlock === 'multi' || pickedBlock === null ? t('markdownTurn.editWhole') : t('markdownTurn.editBlock')}</button>}
           </div>
         )}
         {commenting && (
