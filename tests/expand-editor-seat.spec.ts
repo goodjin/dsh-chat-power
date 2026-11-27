@@ -58,4 +58,19 @@ describe('展开大编辑区座位注册', () => {
     expect(frames.length, 'EXTRA_FRAMES 节点帧照常注册').toBeGreaterThan(0)
     expect(frames.every(r => r.options.key !== 'assistant-step'), 'assistant-step 不接管').toBe(true)
   })
+
+  // 多标签文件编辑（2026-11-27 起，2026-11-27 修复渲染位置）：TabbedEditSurface 必须
+  // 注册进 composer 的 overlay 座位，不在工具区 ToolArea 里另起一块。原因：
+  // ComposerEditSurface 的 resizeEditor 靠 anchor.closest('[data-composer-card]') 拿
+  // 宿主输入框卡片算高度——只有渲染在 overlay 座位（宿主把 overlay 渲染进
+  // [data-composer-card] 内部）才拿得到；在 ToolArea 里渲染 closest 找不到
+  // composer-card，编辑卡塌成小框（2026-11-27 线上回归）。
+  it('多标签文件编辑注册进 overlay 座位（不在 ToolArea 里另起一块）', () => {
+    const { slots, registered } = fakeSlots()
+    registerConversationSurfaces(makeCtx(slots) as Parameters<typeof registerConversationSurfaces>[0])
+    const overlayEntries = registered.filter(r => r.name === 'conversation.input.overlay')
+    const tabbedEdit = overlayEntries.find(r => r.options.id === 'chat-power-tabbed-edit')
+    expect(tabbedEdit, 'TabbedEditSurface 应注册进 overlay 座位').toBeDefined()
+    expect(tabbedEdit?.options.order).toBe(24)
+  })
 })

@@ -195,4 +195,30 @@ describe('多标签文件编辑', () => {
     await act(async () => root.unmount())
     closeComposerEdit(tabA.id); closeComposerEdit(tabB.id)
   })
+
+  // 渲染位置回归（2026-11-27 修复）：TabbedEditSurface 必须渲染在 composer card 内部
+  // （overlay 座位），这样 ComposerEditSurface 的 anchor.closest('[data-composer-card]')
+  // 才能拿到卡片，resizeEditor 才能算高度。之前在 ToolArea 里渲染，anchor 落在
+  // [data-chat-tools-session] 里，closest 找不到 composer-card，编辑卡塌成小框。
+  it('TabbedEditSurface 渲染在 composer card 内（anchor.closest 能找到 composer-card）', async () => {
+    const session = 'multi-dom-7'
+    toolsState.seed(session, true)
+    mountComposer(session)
+    const host = hostShell(document.querySelector('[data-composer-input]')!)
+    const tab = toolsState.open(session, 'file-edit', 'a.ts', 'edit://a.ts', { path: 'a.ts' })
+    openComposerEdit({ tabId: tab.id, sessionId: session, title: 'a.ts', text: 'A', send: vi.fn() })
+    const root = createRoot(document.getElementById('overlay')!)
+    await act(async () => root.render(createElement(TabbedEditSurface, { sessionId: session, shellOf: () => host })))
+    // ComposerEditSurface 的 anchor 渲染在 #overlay（composer card 内部）。
+    const anchor = document.querySelector('[data-composer-card] [data-compose-edit]')?.previousElementSibling as HTMLElement | null
+    // anchor 是 ComposerEditSurface 里的 <span ref={anchor} hidden />，它在 composer card 内。
+    const card = document.querySelector('[data-composer-card]')
+    expect(card).not.toBeNull()
+    // 验证 anchor 在 composer card 内（closest 能找到）。
+    const editMark = document.querySelector('[data-compose-edit]')
+    expect(editMark).not.toBeNull()
+    expect(card!.contains(editMark)).toBe(true)
+    await act(async () => root.unmount())
+    closeComposerEdit(tab.id)
+  })
 })
