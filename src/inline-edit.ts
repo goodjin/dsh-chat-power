@@ -95,6 +95,7 @@ export function replaceMarkdownBlock(source: string, blockIndex: number, next: s
 /**
  * 选区文本落在哪一段。
  * 只命中一段返回下标；跨过多段或同时命中多段返回 `'multi'`；对不上返回 null。
+ * 两段正文相同时，由调用方改用点中的那一段，这里不再猜成整篇。
  */
 export function blockIndexForSelection(source: string, selected: string): number | 'multi' | null {
   const needle = selected.trim()
@@ -109,7 +110,21 @@ export function blockIndexForSelection(source: string, selected: string): number
   return null
 }
 
+/** 点在重复段落上时，用点中的下标，不用「多段都含这段字」去改整篇。 */
+export function resolvePickedBlock(
+  marked: number | 'multi' | null,
+  fromText: number | 'multi' | null,
+): number | 'multi' | null {
+  if (typeof marked === 'number') return marked
+  return fromText
+}
+
 const editHolders = new Map<string, string>()
+const dirtyEdits = new Set<string>()
+
+function dirtyKey(sessionId: string, path: string): string {
+  return `${sessionId}\0${path}`
+}
 
 /**
  * 占住这一会话的就地编辑。同一会话已有别的文件在编辑时返回 false。
@@ -127,7 +142,24 @@ export function releaseInlineEdit(sessionId: string, path: string): void {
   if (editHolders.get(sessionId) === path) editHolders.delete(sessionId)
 }
 
+/** 记下这份就地编辑有没有未应用修改。整组收起靠它拦住，不靠卡片还在不在。 */
+export function setInlineEditDirty(sessionId: string, path: string, dirty: boolean): void {
+  const key = dirtyKey(sessionId, path)
+  if (dirty) dirtyEdits.add(key)
+  else dirtyEdits.delete(key)
+}
+
+/** 这一会话是否还有未应用的就地编辑。 */
+export function hasDirtyInlineEdit(sessionId: string): boolean {
+  const prefix = `${sessionId}\0`
+  for (const key of dirtyEdits) {
+    if (key.startsWith(prefix)) return true
+  }
+  return false
+}
+
 /** 测试清场。 */
 export function resetInlineEditClaims(): void {
   editHolders.clear()
+  dirtyEdits.clear()
 }

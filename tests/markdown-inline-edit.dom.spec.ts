@@ -38,14 +38,15 @@ vi.mock('../src/workspace-save.ts', () => ({
 
 import { MarkdownTurnTail } from '../src/markdown-turn.tsx'
 import { setFileState, setFilesOpen } from '../src/markdown-turn-active.ts'
+import { MARKDOWN_READ_LINE_CAP } from '../src/markdown-turn-sources.ts'
 import { resetInlineEditClaims } from '../src/inline-edit.ts'
 import type { MarkdownTurnReaders } from '../src/markdown-turn-sources.ts'
 
 const sent: string[] = []
 
-function fakeReaders(text: string): MarkdownTurnReaders {
+function fakeReaders(text: string, page?: { lines: number, eof: boolean }): MarkdownTurnReaders {
   return {
-    readPage: async () => ({ text, lines: 1, eof: true }),
+    readPage: async () => ({ text, lines: page?.lines ?? 1, eof: page?.eof ?? true }),
     statSize: async () => text.length,
     loadSummary: async () => ({ files: [] }),
     loadChangesDiff: async () => undefined,
@@ -64,14 +65,14 @@ afterEach(() => {
   resetInlineEditClaims()
 })
 
-async function mountExpanded(text: string): Promise<HTMLElement> {
+async function mountExpanded(text: string, page?: { lines: number, eof: boolean }): Promise<HTMLElement> {
   saveCalls.length = 0
   sent.length = 0
   document.body.innerHTML = '<div id="root"></div>'
   const root = createRoot(document.getElementById('root')!)
   await act(async () => {
     root.render(createElement(MarkdownTurnTail, {
-      readers: fakeReaders(text),
+      readers: fakeReaders(text, page),
       sessionId: 's1',
       turn: { data: { get: (key: string) => (key === 'deliverables' ? { produced: [{ path: 'doc.md' }] } : undefined) } },
     }))
@@ -183,5 +184,69 @@ describe('文档卡渲染态直接编辑', () => {
     expect(saveCalls).toEqual([])
     expect(host.querySelector('[data-source-editor]')).toBeNull()
     expect(button(host, 'wysiwyg').getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('截断正文点应用不会调用写回', async () => {
+    const host = await mountExpanded('只读到前面', { lines: MARKDOWN_READ_LINE_CAP, eof: false })
+    expect(host.querySelector('[data-truncated]')).not.toBeNull()
+    await act(async () => { button(host, 'source').click() })
+    expect(host.querySelector('[data-source-editor]')).toBeNull()
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-inline-apply]')?.click() })
+    expect(saveCalls).toEqual([])
+    expect(host.querySelector('[data-inline-error]')?.textContent).toContain('大编辑区')
+  })
+
+  it('有未应用编辑时整组收起不发生', async () => {
+    const host = await mountExpanded('原文')
+    await act(async () => { button(host, 'source').click() })
+    await typeInto(host.querySelector<HTMLTextAreaElement>('[data-source-editor]')!, '还没应用')
+    await act(async () => { setFilesOpen('s1', false) })
+    expect(host.querySelector('[data-markdown-turn]')).not.toBeNull()
+    expect(host.querySelector<HTMLTextAreaElement>('[data-source-editor]')?.value).toBe('还没应用')
+    expect(host.querySelector('[data-group-leave]')?.textContent).toContain('先不收起')
+    expect(saveCalls).toEqual([])
+  })
+
+  it('两段正文相同时改点中的那一段', async () => {
+    const host = await mountExpanded('同样\n\n同样')
+    await act(async () => { button(host, 'wysiwyg').click() })
+    const block = host.querySelector<HTMLElement>('[data-md-block="1"]')
+    const range = document.createRange()
+    range.selectNodeContents(block!)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    await act(async () => { document.dispatchEvent(new Event('selectionchange')) })
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-edit-block]')?.click() })
+    const area = host.querySelector<HTMLTextAreaElement>('[data-block-editor]')
+    expect(area?.value).toBe('同样')
+    await typeInto(area!, '改过')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-inline-tools="block"] [data-inline-apply]')?.click() })
+    expect(saveCalls).toEqual([{ sessionId: 's1', path: 'doc.md', text: '同样\n\n改过' }])
+  })
+
+  it('放弃当前段后可以编辑下一段', async () => {
+    const host = await mountExpanded('第一段\n\n第二段')
+    await act(async () => { button(host, 'wysiwyg').click() })
+    await act(async () => { host.querySelector<HTMLElement>('[data-md-block="0"]')?.click() })
+    await typeInto(host.querySelector<HTMLTextAreaElement>('[data-block-editor]')!, '先改')
+    await act(async () => { host.querySelector<HTMLElement>('[data-md-block="1"]')?.click() })
+    expect(host.querySelector('[data-leave-confirm]')).not.toBeNull()
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-leave-discard]')?.click() })
+    expect(host.querySelector('[data-inline-error]')).toBeNull()
+    expect(host.querySelector<HTMLTextAreaElement>('[data-block-editor]')?.value).toBe('第二段')
+  })
+
+  it('有未保存修改时路径栏编辑先确认', async () => {
+    const host = await mountExpanded('原文')
+    const opened: string[] = []
+    window.addEventListener('chat-power:edit-workspace', () => { opened.push('open') })
+    await act(async () => { button(host, 'source').click() })
+    await typeInto(host.querySelector<HTMLTextAreaElement>('[data-source-editor]')!, '草稿')
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-edit-toggle]')?.click() })
+    expect(opened).toEqual([])
+    expect(host.querySelector('[data-leave-confirm]')).not.toBeNull()
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-leave-discard]')?.click() })
+    expect(opened).toEqual(['open'])
   })
 })

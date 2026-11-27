@@ -90,9 +90,21 @@ export function getFilesOpen(sessionId: string): boolean {
   return filesOpenBySession.get(sessionId) ?? false
 }
 
-/** 设置某会话的展开态；值不变不通知。 */
+/**
+ * 整组收起前的拦截。返回 true 表示先别收起。
+ * 卡片还在时由它弹出确认；卡片已经不在时，收起动作本身不发生。
+ */
+let filesCloseGuard: ((sessionId: string) => boolean) | null = null
+
+/** 登记整组收起拦截。返回退订。后登记的覆盖先登记的。 */
+export function setFilesCloseGuard(guard: ((sessionId: string) => boolean) | null): void {
+  filesCloseGuard = guard
+}
+
+/** 设置某会话的展开态；值不变不通知。收起时若还有未应用编辑，保持展开。 */
 export function setFilesOpen(sessionId: string, open: boolean): void {
   if (getFilesOpen(sessionId) === open) return
+  if (!open && filesCloseGuard?.(sessionId) === true) return
   filesOpenBySession.set(sessionId, open)
   emit()
 }
