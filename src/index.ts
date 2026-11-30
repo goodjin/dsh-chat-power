@@ -27,6 +27,7 @@ import { startMultiSelectPanel } from './selection-actions.ts'
 import { registerConversationSurfaces } from './conversation-surfaces.tsx'
 import { registerExpandEditor, injectComposerSizeCss } from './expand-editor.tsx'
 import { fallbackT } from './locales.ts'
+import { registerModelLabel } from './model-label.tsx'
 
 /** Loader 行与诊断里看到的插件名。 */
 export const name = 'dsh-chat-power'
@@ -181,5 +182,15 @@ export function apply(ctx: PluginContext): void {
     log.info('conversation surfaces: registered')
   } catch (error: unknown) {
     log.warn(`conversation surfaces: registration failed — ${error instanceof Error ? error.message : String(error)}`)
+  }
+  try {
+    // 输入框上的模型名：provider 前缀 + 模型名。占官方声明的标签子座位
+    // `conversation.input.model.label`，不替换座位本身（菜单仍是官方的）。
+    // 从 acp-agent 搬来：那个插件退役后，没人占这个座位，界面只剩裸模型名。
+    const disposeLabel = registerModelLabel(ctx.slots as Parameters<typeof registerModelLabel>[0])
+    ctx.effect(() => disposeLabel, 'dsh-chat-power: model label')
+    log.info('model label: registered')
+  } catch (error: unknown) {
+    log.warn(`model label: registration failed — ${error instanceof Error ? error.message : String(error)}`)
   }
 }

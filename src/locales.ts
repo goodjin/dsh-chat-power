@@ -21,6 +21,7 @@ export type ChatPowerLocaleKey =
   | 'answerCard.title' | 'answerCard.editAnswer'
   | 'panel.sessionBar.copy' | 'panel.sessionBar.copied' | 'panel.sessionBar.copyFailed'
   | 'panel.sessionBar.copyUnavailable'
+  | 'modelLabel.badge1017'
   | 'markdownTurn.loading' | 'markdownTurn.error' | 'markdownTurn.retry'
   | 'markdownTurn.truncated' | 'markdownTurn.collapse' | 'markdownTurn.expand'
   | 'markdownTurn.collapseAria' | 'markdownTurn.expandAria'
@@ -81,6 +82,7 @@ export type ChatPowerLocaleKey =
   | 'sidebarFiles.title' | 'sidebarFiles.empty' | 'sidebarFiles.failed' | 'sidebarFiles.reference' | 'sidebarFiles.editCopy' | 'sidebarFiles.guideDescription'
 
 export const zh: Record<ChatPowerLocaleKey, string> = {
+  'modelLabel.badge1017': '1017',
   'mermaid.label': 'Mermaid',
   'mermaid.diagram': '图表',
   'mermaid.source': '源码',
@@ -251,6 +253,7 @@ export const zh: Record<ChatPowerLocaleKey, string> = {
 }
 
 export const en: Record<ChatPowerLocaleKey, string> = {
+  'modelLabel.badge1017': '1017',
   'mermaid.label': 'Mermaid',
   'mermaid.diagram': 'Diagram',
   'mermaid.source': 'Source',
