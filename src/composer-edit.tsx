@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { IconFolderOpenOutlineRegular, IconCheckOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { acquireComposerHeader } from './composer-header-mount.ts'
 import { BIG_CLASS } from './expand-editor.tsx'
@@ -59,13 +59,25 @@ export function ComposerEditSurface({ tabId, sessionId, shellOf, path }: { tabId
       if (state.generation === generation) { state.busy = false; setCopyPending(false) }
     }
   }
+  // shellOf 用 ref 持有最新引用，effect 不依赖它——避免每次父级重渲染都生成新函数
+  // 导致 effect 拆建（拆建时 mounts 置 null，编辑卡闪回小框）。
+  const shellOfRef = useRef(shellOf)
+  shellOfRef.current = shellOf
+  const stableShellOf = useCallback((id: string) => shellOfRef.current(id), [])
   useLayoutEffect(() => {
     if (!request) return
+    // anchor.closest 拿宿主卡片；拿不到时（渲染位置偏离预期）回退到全局 querySelector，
+    // 保证 resizeEditor 的几何参照始终可用（2026-11-27 第三次修复：多标签编辑卡塌成小框）。
     const card = anchor.current?.closest<HTMLElement>('[data-composer-card]')
+      ?? document.querySelector<HTMLElement>('[data-composer-card]')
     const content = card?.closest<HTMLElement>('[data-conversation-content]')
+      ?? document.querySelector<HTMLElement>('[data-conversation-content]')
     const seat = card?.closest<HTMLElement>('[data-composer-seat]')
+      ?? document.querySelector<HTMLElement>('[data-composer-seat]')
     const viewport = card?.closest<HTMLElement>('[data-conversation-scroll]')
+      ?? document.querySelector<HTMLElement>('[data-conversation-scroll]')
     const input = card?.querySelector<HTMLElement>('[data-composer-input]')
+      ?? document.querySelector<HTMLElement>('[data-composer-input]')
     if (!card || !content || !seat || !input) return
     const headerMount = acquireComposerHeader(card)
     const head = headerMount.head
@@ -92,7 +104,7 @@ export function ComposerEditSurface({ tabId, sessionId, shellOf, path }: { tabId
     window.addEventListener('resize', resizeEditor)
     setMounts({ head, actions })
     try {
-      const shell = shellOf(sessionId)
+      const shell = shellOfRef.current(sessionId)
       if (!shell) throw new Error('输入框尚未就绪，请退出后重试')
       attachComposerEdit(tabId, shell)
       setReady(true)
@@ -118,7 +130,7 @@ export function ComposerEditSurface({ tabId, sessionId, shellOf, path }: { tabId
       delete card.dataset.composeEdit
       setMounts(null); setReady(false)
     }
-  }, [request, tabId, sessionId, shellOf])
+  }, [request, tabId, sessionId, stableShellOf])
   useLayoutEffect(() => {
     if (!request || path === undefined) return
     // 树高亮按「活动标签的路径」走：活动标签的 path 直接写进 currentEditingPath
