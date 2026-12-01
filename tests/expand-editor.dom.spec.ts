@@ -209,8 +209,9 @@ it('普通、新会话及重新激活都使用新高度，实际可编辑区域�
   injectComposerSizeCss()
   expect(document.querySelectorAll(`style[data-plugin-css="${COMPOSER_SIZE_TAG}"]`)).toHaveLength(1)
   content.dataset.contentPhase = 'active'
-  expect(getComputedStyle(card).minHeight).toBe('216px')
-  expect(getComputedStyle(input).minHeight).toBe('108px')
+  expect(getComputedStyle(card).height).toBe('auto')
+  expect(getComputedStyle(card).maxHeight).toBe('216px')
+  expect(getComputedStyle(input).minHeight).toBe('48px')
   content.dataset.contentPhase = 'hero'
   expect(getComputedStyle(card).minHeight).toBe(`${window.innerHeight * .75}px`)
   card.dataset.composeEdit = ''
@@ -223,8 +224,8 @@ it('收起态：卡片不再撑高（min-height 归零），输入区整块不�
   content.dataset.contentPhase = 'active'
   card.dataset.chatPowerCollapsed = ''
   expect(getComputedStyle(card).minHeight).toBe('0px')
-  // 收起标记排除在撑高规则之外：标记在时不再套 216px。
-  expect(getComputedStyle(card).minHeight).not.toBe('216px')
+  // 收起标记排除在撑高规则之外：标记在时不再套 max-height 216px。
+  expect(getComputedStyle(card).maxHeight).not.toBe('216px')
   delete card.dataset.chatPowerCollapsed
-  expect(getComputedStyle(card).minHeight).toBe('216px')
+  expect(getComputedStyle(card).maxHeight).toBe('216px')
 })
