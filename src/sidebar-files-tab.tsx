@@ -67,6 +67,11 @@ export interface SidebarFilesBodyProps {
    * 当前前台会话。地址里带 sessionId 的是「点文件链接打开」那条路，优先用地址里的。
    */
   readonly currentSession?: { get: () => string | undefined; subscribe: (listener: () => void) => () => void }
+  /**
+   * 宿主右侧栏服务（点文件后折叠整列用）。只取 isExpanded / toggleExpanded 两个方法；
+   * 缺席时（测试或宿主未注入）点文件照常开编辑卡，不折叠。
+   */
+  readonly sidebarRight?: { isExpanded: () => boolean; toggleExpanded: () => unknown }
 }
 
 /**
@@ -138,6 +143,12 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   const openEdit = (target: string): void => {
     if (sessionId === '' || face === undefined) return
     openWorkspaceFileForEdit(face, sessionId, target)
+    // 点文件后折叠右侧栏整列，中栏会话区变宽（用户需时再手动展开）。
+    // 先判 isExpanded 再 toggle，避免 toggle 反向展开。sidebarRight 缺席时静默跳过。
+    const sidebar = props.sidebarRight
+    if (sidebar !== undefined && typeof sidebar.isExpanded === 'function' && typeof sidebar.toggleExpanded === 'function') {
+      try { if (sidebar.isExpanded()) sidebar.toggleExpanded() } catch { /* 折叠失败不阻塞编辑卡 */ }
+    }
   }
   // 右键菜单：与会话区树同一套（复制路径 / 在本机显示）。菜单由宿主渲染，
   // 我们只注册自己的动作（conversation-tools 里已注册到同一 contextMenus 服务、
@@ -223,6 +234,16 @@ export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
   // workspaceFiles 不在其中（2026-11-26 现场：右侧栏树报「无法读取工作区文件列表」）。
   const remote = (): unknown => ctx.get('remote')
   const readers = createMarkdownTurnReaders(remote)
+  // 右侧栏折叠服务（点文件后折叠整列用）；缺席时点文件照常开编辑卡，不折叠。
+  const sidebarRight = ((): { isExpanded: () => boolean; toggleExpanded: () => unknown } | undefined => {
+    try {
+      const sb = ctx.get('sidebarRight') as
+        | { isExpanded?: () => boolean; toggleExpanded?: () => unknown }
+        | undefined
+      if (sb === undefined || typeof sb.isExpanded !== 'function' || typeof sb.toggleExpanded !== 'function') return undefined
+      return { isExpanded: () => sb.isExpanded!(), toggleExpanded: () => sb.toggleExpanded!() }
+    } catch { return undefined }
+  })()
   // 当前前台会话：guide 入口（sidebar://files 不带 sessionId）回退到它。
   // 与 conversation-tools currentId 同款，但订阅随渲染实时走（切会话自动重渲染）。
   const currentSession = ((): { get: () => string | undefined; subscribe: (listener: () => void) => () => void } | undefined => {
@@ -249,6 +270,7 @@ export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
           remote,
           readers,
           currentSession,
+          sidebarRight,
           contextMenus: ctx.get('contextMenus') as ContextMenusLike | undefined,
           sessionRootOf: (sessionId: string): string | undefined => {
             try {

@@ -518,3 +518,111 @@ describe('guide 入口回退当前会话（回归：sidebar://files 不带 sessi
     expect(container.querySelector('[role="alert"]')).not.toBeNull()
   })
 })
+
+describe('点文件折叠右侧栏（追加需求）', () => {
+  it('右侧栏树点文件行 → sidebarRight.isExpanded() 为 true 时调 toggleExpanded 折叠整列', async () => {
+    const toggleExpanded = vi.fn()
+    const isExpanded = vi.fn(() => true)
+    const sidebarRight = { isExpanded, toggleExpanded }
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: 'dsh-resource://file/session/s1/src/main.ts' },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: remoteWithListing,
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        sessionRootOf: () => '/root',
+        sidebarRight,
+      }))
+    })
+    await flush()
+    // 点 main.ts 行。
+    const row = container.querySelector('[data-files-path="main.ts"] button') as HTMLElement
+    await act(async () => { row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+    await flush()
+    // isExpanded 被调（判断当前是否展开）。
+    expect(isExpanded).toHaveBeenCalled()
+    // toggleExpanded 被调（折叠整列）。
+    expect(toggleExpanded).toHaveBeenCalled()
+  })
+
+  it('sidebarRight.isExpanded() 为 false 时不调 toggleExpanded（避免反向展开）', async () => {
+    const toggleExpanded = vi.fn()
+    const isExpanded = vi.fn(() => false)
+    const sidebarRight = { isExpanded, toggleExpanded }
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: 'dsh-resource://file/session/s1/src/main.ts' },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: remoteWithListing,
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        sessionRootOf: () => '/root',
+        sidebarRight,
+      }))
+    })
+    await flush()
+    const row = container.querySelector('[data-files-path="main.ts"] button') as HTMLElement
+    await act(async () => { row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+    await flush()
+    // isExpanded 被调，但 toggleExpanded 不调（已经折叠着，不需要再 toggle）。
+    expect(isExpanded).toHaveBeenCalled()
+    expect(toggleExpanded).not.toHaveBeenCalled()
+  })
+
+  it('sidebarRight 缺席时点文件不抛错（编辑卡照常打开，不折叠）', async () => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: 'dsh-resource://file/session/s1/src/main.ts' },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    // 不传 sidebarRight。
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: remoteWithListing,
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        sessionRootOf: () => '/root',
+      }))
+    })
+    await flush()
+    const row = container.querySelector('[data-files-path="main.ts"] button') as HTMLElement
+    // 不应抛错。
+    await act(async () => { row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+    await flush()
+    // 编辑卡仍然打开（openComposerEdit 被调）。
+    const { toolsState } = await import('../src/tools-state.ts')
+    const fileEditTab = toolsState.get('s1').tabs.find(t => t.kind === 'file-edit')
+    expect(fileEditTab).toBeDefined()
+  })
+})
