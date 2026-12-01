@@ -150,6 +150,10 @@ describe('地址拆解（parseFileAddress）', () => {
 
 describe('点文件预览优先（测试点 2）', () => {
   it('右侧栏树点文件行 → 会话主区域开只读预览标签；不建 file-edit 标签、不建编辑事务', async () => {
+    // 反向钉子：预览落会话主区域，绝不调宿主 sidebarRight 的 openResource/openTab
+    // （那会把预览塞回右侧栏；这是旧版「点文件开编辑卡」用例里的断言，保留）。
+    const openResource = vi.fn()
+    const openTab = vi.fn()
     container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
@@ -160,7 +164,7 @@ describe('点文件预览优先（测试点 2）', () => {
         id: 'tab1', visible: true,
         navigation: { address: `dsh-resource://file/session/${sid}/main.ts` },
         signal: { aborted: false },
-        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+        actions: { openResource, openTab, close: () => {} },
       },
     })
     await act(async () => {
@@ -189,6 +193,9 @@ describe('点文件预览优先（测试点 2）', () => {
     // 不建 file-edit 标签、不建任何编辑事务（openComposerEdit 未被调）。
     expect(snapshot.tabs.some(t => t.kind === 'file-edit')).toBe(false)
     for (const tab of snapshot.tabs) expect(getComposerEdit(tab.id)).toBeUndefined()
+    // 不调宿主 sidebarRight 的 openResource / openTab。
+    expect(openResource).not.toHaveBeenCalled()
+    expect(openTab).not.toHaveBeenCalled()
     await act(async () => root.unmount())
   })
 

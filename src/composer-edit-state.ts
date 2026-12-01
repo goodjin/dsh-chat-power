@@ -32,7 +32,11 @@ export interface ComposerEditRequest {
   send(text: string, target: 'current' | 'new'): Promise<void>
   save?(text: string): Promise<void>
   reveal?(): Promise<void> | void
-  onClose?(): void
+  /**
+   * 编辑事务结束（退出/发送成功）时的回调。
+   * @param reason - 关闭原因：`cancel` 用户主动退出；`sent` 发送成功/宿主收下草稿。
+   */
+  onClose?(reason: 'cancel' | 'sent'): void
   /** 工作区相对路径：打开时写入「当前编辑文件」共享状态，关闭时清除。 */
   path?: string
 }
@@ -45,7 +49,7 @@ interface NormalizedEditRequest {
   send(text: string, target: 'current' | 'new'): Promise<void>
   save?(text: string): Promise<void>
   reveal?(): Promise<void> | void
-  onClose?(): void
+  onClose?(reason: 'cancel' | 'sent'): void
   path?: string
 }
 export interface ComposerEdit {
@@ -170,7 +174,7 @@ export function closeComposerEdit(id: string, reason: 'cancel' | 'sent' = 'cance
   // 活动标签被关掉时，活动编辑事务指针让给同会话剩下的另一条（没有则清掉）。
   if (activeTabId(sessionId) === id) activeTabs.delete(sessionId)
   publish()
-  try { entry.request.onClose?.() } catch (error) { console.warn('[chat-power] editor close:', error) }
+  try { entry.request.onClose?.(reason) } catch (error) { console.warn('[chat-power] editor close:', error) }
   // 主动退出编辑：回到打开前的那一格（工作区文件等），别停在对话。
   if (reason === 'cancel') restoreEditingView(toolsState, sessionId, entry.editingView)
 }

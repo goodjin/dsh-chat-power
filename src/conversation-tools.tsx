@@ -54,8 +54,9 @@ export function registerConversationTools(ctx: any) {
   if (typeof ctx.inject !== 'function') return
   const adapter = createToolsAdapter(ctx)
   const readers = createMarkdownTurnReaders(() => ctx.get('remote'))
-  // 预览通道的资源钉住：预览标签不可见期间资源流也保活。resources 服务缺席
-  // （未声明/未注册）时降级为不钉——正文挂载后自会订阅，只是切走再回来要重载。
+  // 预览通道的资源钉住：把预览地址钉在标签生命周期上（与宿主右侧栏同款，
+  // ctx.resources.pin——inject 已声明 'resources'，见 index.ts）。下面的守卫是
+  // 双保险：宿主异常导致服务缺失时降级为不钉，正文挂载后自会订阅，不挡预览。
   try {
     const resources = ctx.get('resources') as { pin?: (address: string, signal: AbortSignal) => unknown } | undefined
     if (resources !== null && typeof resources === 'object' && typeof resources.pin === 'function') {

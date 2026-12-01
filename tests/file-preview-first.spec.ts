@@ -149,22 +149,48 @@ describe('显式编辑通道与退出落点', () => {
     toolsState.dispose()
   })
 
-  it('发送成功（sent）后 file-edit 标签同样关掉（onClose 不分原因）', async () => {
+  it('发送成功（sent）：先切回会话标签再关 file-edit，预览标签保留（发新会话也落会话）', async () => {
     const sid = 'ff-edit-3'
     toolsState.seed(sid, true)
+    // 先有预览（来源位置），再显式编辑，再发送成功。
+    openWorkspaceFileForPreview(sid, 'c.md')
+    const previewTab = toolsState.get(sid).tabs.find(t => t.kind === 'text')!
     openWorkspaceFileForEdit(fakeFace(), sid, 'c.md')
     await new Promise(resolve => setTimeout(resolve, 10))
     const editing = activeEditEntryId(sid)
     expect(editing).toBeDefined()
     closeComposerEdit(editing!, 'sent')
-    expect(toolsState.get(sid).tabs.some(t => t.kind === 'file-edit')).toBe(false)
+    const after = toolsState.get(sid)
+    // 落点 = 会话标签（发往新会话时本会话 send-watch 不会触发，这里必须自落）。
+    expect(after.active).toBe(CHAT_TAB_ID)
+    // file-edit 标签关掉、预览标签保留。
+    expect(after.tabs.some(t => t.kind === 'file-edit')).toBe(false)
+    expect(after.tabs.some(t => t.id === previewTab.id && t.kind === 'text')).toBe(true)
     expect(getComposerEdit(editing!)).toBeUndefined()
     toolsState.dispose()
   })
 })
 
-describe('selectionEditLanding（selection-edit-open 落点判定）', () => {
-  it('活动标签是 file-edit：不切回对话（显式编辑直接保持完整编辑卡）', () => {
+describe('预览打开期间发送落会话（决策 5 回归钉子）', () => {
+  it('预览打开 → 发送（send-watch onSend → activateChat）：活动切回会话，text 预览标签保留', () => {
+    const sid = 'ff-send-landing'
+    toolsState.seed(sid, true)
+    // 普通入口点开预览（会话主区域 text 标签激活）。
+    openWorkspaceFileForPreview(sid, 'docs/readme.md')
+    const previewTab = toolsState.get(sid).tabs.find(t => t.kind === 'text')!
+    expect(toolsState.get(sid).active).toBe(previewTab.id)
+    // 发送侦测的落点动作即这一下（conversation-tools startSendWatch 的 onSend
+    // → toolsState.activateChat）：activateChat 只切活动，不关兄弟标签。
+    toolsState.activateChat(sid)
+    const after = toolsState.get(sid)
+    expect(after.active).toBe(CHAT_TAB_ID)
+    // 预览标签仍开着（用户发完消息点回去，预览还在）。
+    expect(after.tabs.some(t => t.id === previewTab.id && t.kind === 'text')).toBe(true)
+    toolsState.dispose()
+  })
+})
+
+describe('selectionEditLanding（selection-edit-open 落点判定）', () => {  it('活动标签是 file-edit：不切回对话（显式编辑直接保持完整编辑卡）', () => {
     const sid = 'ff-landing-1'
     toolsState.seed(sid, true)
     const tab = toolsState.open(sid, 'file-edit', 'a.ts', 'edit://a.ts', { path: 'a.ts' })
@@ -233,8 +259,30 @@ describe('接线约束（源码断言）', () => {
 
   it('onClose 关标签的接线只挂在显式编辑通道（openWorkspaceFileForEdit）', () => {
     const w = workspaceOpen()
-    expect(w).toContain('onClose: () => toolsState.close(sessionId, tab.id)')
+    // sent：先切回会话再关标签（发往新会话时 send-watch 不触发，落点必须自落）。
+    expect(w).toContain("if (reason === 'sent') toolsState.activateChat(sessionId)")
+    expect(w).toContain('toolsState.close(sessionId, tab.id)')
     // 预览通道不建编辑事务。
     expect(w).toContain("toolsState.open(sessionId, 'text', name, address)")
+  })
+
+  it('inject 已声明 resources（预览资源钉住真实生效，不是永久降级的死路径）', () => {
+    // 依据：官方 client-resources.md 示例 inject = ['resources', 'remote']；
+    // 宿主 ui-sidebar-right / ui-sidebar-documentpreview 同款声明并 pin。
+    const indexSrc = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
+    const m = indexSrc.match(/export const inject\s*=\s*\[([^\]]*)\]/)
+    expect(m, 'src/index.ts 必须导出 inject 数组').not.toBeNull()
+    const declared = [...m![1]!.matchAll(/['"]([^'"]+)['"]/g)].map(x => x[1]!)
+    expect(declared).toContain('resources')
+  })
+
+  it('预览永不落右侧栏：workspace-open 代码不引用 sidebarRight / openResource（反向守卫）', () => {
+    // 只看代码（剥掉块注释与行注释）：文档注释里可以解释「为什么不碰 sidebarRight」。
+    const strip = (src: string): string => src
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '')
+    const w = strip(workspaceOpen())
+    expect(w).not.toContain('sidebarRight')
+    expect(w).not.toContain('openResource')
   })
 })

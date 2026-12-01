@@ -45,8 +45,15 @@ export const name = 'dsh-chat-power'
  * `remote.workspace` 解析成 `ctx['remote.workspace']`，未声明就**抛错**而非
  * 返回 undefined（2026-11-17 现场：编辑回答 → 创建新会话，读 workspace 继承
  * 工作区时整条发送失败）。见 tests/remote-inject-gate.spec.ts。
+ *
+ * `resources` 是官方客户端资源服务（docs/official/reference/subsystems/client-resources.md，
+ * 官方示例 `inject = ['resources', 'remote']`）：预览通道用它把 `dsh-resource://file/`
+ * 地址钉在预览标签的生命周期上——与宿主右侧栏同款（ui-sidebar-right 的
+ * inject 同样含 'resources'，tab 存续期内 `ctx.resources.pin(address, signal)`）。
+ * 本包预览正文渲染所依赖的宿主 documentpreview 模块自身也注入它，故凡预览能
+ * 工作的环境必然已提供该服务。
  */
-export const inject = ['slots', 'locale', 'remote', 'remote.session', 'remote.workspace', 'remote.workspaceFiles', 'sidebarRight', 'uiSession', 'sessions', 'conversation', 'uiConversation', 'uiWorkspace'] as const
+export const inject = ['slots', 'locale', 'remote', 'remote.session', 'remote.workspace', 'remote.workspaceFiles', 'sidebarRight', 'uiSession', 'sessions', 'conversation', 'uiConversation', 'uiWorkspace', 'resources'] as const
 
 export interface PluginContext {
   logger(name: string): { info(message: string): void; warn(message: string): void }

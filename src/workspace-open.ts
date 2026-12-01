@@ -111,9 +111,16 @@ export function openWorkspaceFileForEdit(face: WorkspaceOpenFace, sessionId: str
       },
       save: body => saveWorkspaceText(sessionId, path, body),
       reveal: () => face.readers.revealFile(sessionId, path),
-      // 编辑事务结束（卡内退出 / TabbedDraft 关闭 / 发送成功）就关掉 file-edit 标签：
-      // 落点由 toolsState.close 按打开顺序还回预览/来源标签，不留空壳标签。
-      onClose: () => toolsState.close(sessionId, tab.id),
+      // 编辑事务结束的落点（reason 由 composer-edit-state 传来）：
+      // - `cancel`（用户退出）：关标签即可，落点按打开顺序还回预览/来源标签；
+      // - `sent`（发送成功）：消息已进对话——**发往新会话时本会话的发送侦测
+      //   不会触发**（新用户消息落在别的会话流里），所以这里先切回会话标签再关
+      //   标签，保证「发送落会话」不依赖 send-watch；关掉的是非活动标签，
+      //   active 保持会话不动。
+      onClose: (reason) => {
+        if (reason === 'sent') toolsState.activateChat(sessionId)
+        toolsState.close(sessionId, tab.id)
+      },
     })) { toolsNotice.set(sessionId, '该标签正在初始化，请稍后'); return }
     toolsNotice.clear(sessionId)
   }).catch(error => {
