@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 /**
- * 右侧栏 files tab 的注册与正文（方案文档测试点 1、2、4）。
+ * 右侧栏 files tab 的注册与正文（方案文档测试点 1、2、4 + 预览优先回归）。
  *
  * 钉住：
  * 1. 注册接线：`sidebarRightTabs.register` 以 kind:'files', priority:'extension' 调用一次，
  *    dispose 解注；正文 slot 以本插件 id 为 key 注册。
- * 2. 点文件开编辑卡：`SidebarFilesBody` 点文件行 → `openComposerEdit` 被调，
- *    不调用 `ctx.sidebarRight.openResource` / `openTab`。
+ * 2. 点文件**预览优先**：`SidebarFilesBody` 点文件行 / 键盘 Enter → 会话主区域开
+ *    只读预览标签（text 档、会话文件地址），**不建** file-edit 标签、不建编辑事务
+ *    （不调 openComposerEdit）、输入框草稿没人碰；行尾悬浮「编辑」钮 = 显式编辑
+ *    通道（openWorkspaceFileForEdit）→ file-edit 标签 + 编辑事务。
  * 4. 当前文件同步：右侧树与会话区树共用 `currentEditingPath`。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -82,7 +84,7 @@ describe('注册接线（测试点 1）', () => {
     expect(typeof guide.title).toBe('function')
     expect((guide.title as () => string)()).toBe('文件')
     expect(typeof guide.description).toBe('function')
-    expect((guide.description as () => string)()).toBe('浏览工作区文件，点文件在会话区打开编辑')
+    expect((guide.description as () => string)()).toBe('浏览工作区文件，点文件在会话区打开预览')
     // 正文 slot 以本插件 id 为 key 注册。
     expect(slots.inject).toHaveBeenCalledWith('sidebar.right.pane.tab', expect.any(Function))
   })
@@ -146,20 +148,19 @@ describe('地址拆解（parseFileAddress）', () => {
   })
 })
 
-describe('点文件开编辑卡（测试点 2）', () => {
-  it('右侧栏树点文件行 → openComposerEdit 被调（编辑卡打开），不调 openResource/openTab', async () => {
-    const openResource = vi.fn()
-    const openTab = vi.fn()
+describe('点文件预览优先（测试点 2）', () => {
+  it('右侧栏树点文件行 → 会话主区域开只读预览标签；不建 file-edit 标签、不建编辑事务', async () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
     const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const sid = 'pv-click'
     const tabInfo = () => ({
       tab: {
         id: 'tab1', visible: true,
-        navigation: { address: 'dsh-resource://file/session/s1/src/main.ts' },
+        navigation: { address: `dsh-resource://file/session/${sid}/main.ts` },
         signal: { aborted: false },
-        actions: { openResource, openTab, close: () => {} },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
       },
     })
     await act(async () => {
@@ -176,18 +177,99 @@ describe('点文件开编辑卡（测试点 2）', () => {
     const row = container.querySelector('[data-files-path="main.ts"] button') as HTMLElement
     await act(async () => { row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
     await flush()
-    // openComposerEdit 被调（编辑卡打开）——读文件是异步的，等一下。
-    const { getComposerEdit } = await import('../src/composer-edit-state.ts')
-    // 读文件 → openComposerEdit 是异步链，给足时间。
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
-    // 多标签编辑下编辑事务按 tabId 持有：标签条里有 file-edit 标签、它的编辑事务存在。
     const { toolsState } = await import('../src/tools-state.ts')
-    const fileEditTab = toolsState.get('s1').tabs.find(t => t.kind === 'file-edit')
+    const { getComposerEdit } = await import('../src/composer-edit-state.ts')
+    const snapshot = toolsState.get(sid)
+    // 预览标签：text 档、内容标识 = 会话文件地址（宿主 Document Preview 同一份渲染）、已激活。
+    const previewTab = snapshot.tabs.find(t => t.kind === 'text')
+    expect(previewTab).toBeDefined()
+    expect(previewTab!.contentId).toBe(`dsh-resource://file/session/${sid}/main.ts`)
+    expect(previewTab!.title).toBe('main.ts')
+    expect(snapshot.active).toBe(previewTab!.id)
+    // 不建 file-edit 标签、不建任何编辑事务（openComposerEdit 未被调）。
+    expect(snapshot.tabs.some(t => t.kind === 'file-edit')).toBe(false)
+    for (const tab of snapshot.tabs) expect(getComposerEdit(tab.id)).toBeUndefined()
+    await act(async () => root.unmount())
+  })
+
+  it('键盘 Enter 与点行同路：会话主区域开预览，不进编辑', async () => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const sid = 'pv-keyboard'
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: `dsh-resource://file/session/${sid}/src/main.ts` },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: remoteWithListing,
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        sessionRootOf: () => '/root',
+      }))
+    })
+    await flush()
+    // 展开目录、聚焦文件行、按 Enter。
+    const dirRow = container.querySelector('[data-files-path="src"] button') as HTMLElement
+    await act(async () => { dirRow.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+    await flush()
+    const row = container.querySelector('[data-files-path="src/main.ts"] button') as HTMLElement
+    expect(row).not.toBeNull()
+    await act(async () => { row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+    await flush()
+    const { toolsState } = await import('../src/tools-state.ts')
+    const snapshot = toolsState.get(sid)
+    const previewTab = snapshot.tabs.find(t => t.kind === 'text')
+    expect(previewTab).toBeDefined()
+    expect(previewTab!.contentId).toBe(`dsh-resource://file/session/${sid}/src/main.ts`)
+    expect(snapshot.active).toBe(previewTab!.id)
+    expect(snapshot.tabs.some(t => t.kind === 'file-edit')).toBe(false)
+    await act(async () => root.unmount())
+  })
+
+  it('行尾悬浮「编辑」钮 → 显式编辑通道：file-edit 标签 + 编辑事务（openWorkspaceFileForEdit）', async () => {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const sid = 'pv-explicit-edit'
+    const tabInfo = () => ({
+      tab: {
+        id: 'tab1', visible: true,
+        navigation: { address: `dsh-resource://file/session/${sid}/main.ts` },
+        signal: { aborted: false },
+        actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
+      },
+    })
+    await act(async () => {
+      root.render(createElement(SidebarFilesBody, {
+        useTabInfo: tabInfo,
+        remote: remoteWithListing,
+        readers: fakeReaders() as never,
+        shellOf: () => undefined,
+        sessionRootOf: () => '/root',
+      }))
+    })
+    await flush()
+    // 行控件（多选框 + 悬浮编辑钮）由 decorateRow 补挂，编辑钮带 data-chat-file-edit。
+    const editButton = container.querySelector('[data-chat-file-edit][data-chat-file-path="main.ts"]') as HTMLElement
+    expect(editButton).not.toBeNull()
+    await act(async () => { editButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+    // 读文件 → 开编辑事务是异步链，给足时间。
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+    const { toolsState } = await import('../src/tools-state.ts')
+    const { getComposerEdit } = await import('../src/composer-edit-state.ts')
+    const fileEditTab = toolsState.get(sid).tabs.find(t => t.kind === 'file-edit')
     expect(fileEditTab).toBeDefined()
     expect(getComposerEdit(fileEditTab!.id)).toBeDefined()
-    // 不走 openResource / openTab。
-    expect(openResource).not.toHaveBeenCalled()
-    expect(openTab).not.toHaveBeenCalled()
+    await act(async () => root.unmount())
   })
 })
 
@@ -592,15 +674,16 @@ describe('点文件折叠右侧栏（追加需求）', () => {
     expect(toggleExpanded).not.toHaveBeenCalled()
   })
 
-  it('sidebarRight 缺席时点文件不抛错（编辑卡照常打开，不折叠）', async () => {
+  it('sidebarRight 缺席时点文件不抛错（预览照常打开，不折叠）', async () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
     const { SidebarFilesBody } = await import('../src/sidebar-files-tab.tsx')
+    const sid = 'pv-no-sidebar'
     const tabInfo = () => ({
       tab: {
         id: 'tab1', visible: true,
-        navigation: { address: 'dsh-resource://file/session/s1/src/main.ts' },
+        navigation: { address: `dsh-resource://file/session/${sid}/src/main.ts` },
         signal: { aborted: false },
         actions: { openResource: vi.fn(), openTab: vi.fn(), close: () => {} },
       },
@@ -616,13 +699,19 @@ describe('点文件折叠右侧栏（追加需求）', () => {
       }))
     })
     await flush()
-    const row = container.querySelector('[data-files-path="main.ts"] button') as HTMLElement
+    // 展开目录后再点文件行（src/main.ts 在 src 目录下）。
+    const dirRow = container.querySelector('[data-files-path="src"] button') as HTMLElement
+    await act(async () => { dirRow.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+    await flush()
+    const row = container.querySelector('[data-files-path="src/main.ts"] button') as HTMLElement
+    expect(row).not.toBeNull()
     // 不应抛错。
     await act(async () => { row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
     await flush()
-    // 编辑卡仍然打开（openComposerEdit 被调）。
+    // 预览仍然打开（text 标签就位）。
     const { toolsState } = await import('../src/tools-state.ts')
-    const fileEditTab = toolsState.get('s1').tabs.find(t => t.kind === 'file-edit')
-    expect(fileEditTab).toBeDefined()
+    const snapshot = toolsState.get(sid)
+    expect(snapshot.tabs.some(t => t.kind === 'text')).toBe(true)
+    await act(async () => root.unmount())
   })
 })

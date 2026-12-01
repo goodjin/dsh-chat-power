@@ -41,3 +41,29 @@ export function restoreEditingView(state: ToolsState, sessionId: string, viewId:
   if (!snapshot.tabs.some(tab => tab.id === viewId)) return
   state.select(sessionId, viewId)
 }
+
+/**
+ * `chat-power:selection-edit-open` 广播的落点判定。
+ *
+ * 这条广播有两个来源，落点必须分开：
+ * - **选区编辑卡 / 回答副本 / 多选编辑**（selection-actions 的广播）：卡挂在
+ *   输入框上方的浮层座位里，要求输入框在普通聊天位——所以活动标签是其它工具
+ *   标签时切回对话。活动标签是对话时不用动。
+ * - **工作区文件编辑**（openComposerEdit 打开 file-edit 事务时也广播同一条）：
+ *   活动标签刚被 `toolsState.open` 置为那个 **file-edit** 标签，编辑卡经
+ *   `TabbedEditSurface` 挂在 composer 的 overlay 座位上——composer 在工具标签
+ *   激活时并不收起，编辑卡锚点成立。此时**绝不能**切回对话：切回会把 file-edit
+ *   变成非活动标签，完整编辑卡塌成小草稿框（用户得再点一次才能进编辑）。
+ *   判据就用「活动标签是不是 file-edit」：选区编辑只能从对话里发起（工具标签
+ *   激活时聊天正文是收起的，选不中文字），所以「file-edit 活动 + 该广播」
+ *   只可能是文件编辑自己。
+ *
+ * @param state - 标签状态。
+ * @param sessionId - 会话 id。
+ */
+export function selectionEditLanding(state: ToolsState, sessionId: string): void {
+  const snapshot = state.get(sessionId)
+  const active = snapshot.tabs.find(tab => tab.id === snapshot.active)
+  if (active === undefined || active.kind === 'chat' || active.kind === 'file-edit') return
+  state.activateChat(sessionId)
+}

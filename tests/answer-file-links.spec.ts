@@ -4,9 +4,9 @@
  * - 会话区文件地址的拼装要照官方语法来（docs/official/reference/subsystems/sidebar-right.md）：
  *   `dsh-resource://file/session/<会话号>/<逐段组件编码的路径>`，反斜杠归一成 `/`、
  *   前导 `./` 去掉、盘符 `:` 保留。
- * - 接线：回答卡把链接清单写进 DOM，拦截层按按钮 title 认领，认领后**先试文档预览
- *   标签（text），起不来再退回编辑标签（local）**——与右侧栏的文档预览同一份渲染，
- *   只是落点换成会话区。
+ * - 接线：回答卡把链接清单写进 DOM，拦截层按按钮 title 认领，认领后走**预览通道
+ *   `openWorkspaceFileForPreview`**（会话主区域只读预览，2026-12-01 起预览优先）；
+ *   显式「编辑」钮才走 openWorkspaceFileForEdit 编辑通道。
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -58,6 +58,8 @@ describe('接线约束', () => {
     expect(intercept).toContain('answerFileLinkPathAt')
     const tools = source('../src/conversation-tools.tsx')
     expect(tools).toContain('installAnswerLinkInterception')
+    // 预览优先：认领后走共享预览通道；显式编辑通道仍在（预览「编辑」钮等用）。
+    expect(tools).toContain('openWorkspaceFileForPreview')
     expect(tools).toContain('openWorkspaceEditor')
   })
 
@@ -70,10 +72,12 @@ describe('接线约束', () => {
     expect(source('../src/conversation-tools.tsx')).not.toContain("closest('[data-chat-power-frame-box]')")
   })
 
-  it('认领后在会话区打开（走 openWorkspaceEditor 编辑卡通道，不再跳右侧栏预览）', () => {
+  it('认领后在会话主区域只读预览打开（预览优先，不再跳右侧栏/不进编辑）', () => {
     const tools = source('../src/conversation-tools.tsx')
-    expect(tools).toContain('openWorkspaceEditor')
     const call = tools.slice(tools.indexOf('installAnswerLinkInterception'))
-    expect(call.indexOf('openWorkspaceEditor')).toBeGreaterThan(-1)
+    expect(call.indexOf('openWorkspaceFileForPreview')).toBeGreaterThan(-1)
+    // 拦截回调里不得再直接进编辑通道。
+    expect(call.slice(call.indexOf('installAnswerLinkInterception'), call.indexOf('installAnswerLinkInterception') + 200))
+      .not.toContain('openWorkspaceEditor')
   })
 })

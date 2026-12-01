@@ -96,7 +96,8 @@ export function apply(ctx: PluginContext): void {
   }
   try {
     // 右侧栏 files tab：接管内置 files kind（extension 优先级），正文画一棵
-    // 复用会话区同款的懒加载文件树；点文件走会话区编辑卡通道，不走 openResource。
+    // 复用会话区同款的懒加载文件树；点文件预览优先（会话主区域只读预览），
+    // 行尾悬浮「编辑」钮才进编辑通道。
     registerSidebarFilesTab(ctx)
     log.info('sidebar files tab: registered')
   } catch (error: unknown) {

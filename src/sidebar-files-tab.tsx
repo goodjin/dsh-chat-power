@@ -6,18 +6,22 @@
  * 会自动指向我们（【契约】sidebar-right「extension 接管 builtin」）；新造 kind 则
  * 那些入口仍走内置树，又回到「两份树并存」。注销 extension 后内置 `files` 恢复。
  *
- * 点文件**不**走 `ctx.sidebarRight.openResource`（那会落会话区文档预览）：
- * 走 `openWorkspaceFileForEdit`——读整篇后在中栏输入框上方打开编辑卡，编辑/复制/
- * 仅保存/发送/发送到新会话/打开文件夹全部是编辑卡自带的动作（【复用】）。
+ * 点文件**预览优先**：行点击/键盘 Enter 走 `openWorkspaceFileForPreview`——在
+ * **会话主区域**开只读文档预览标签（不建 file-edit 标签、不碰输入框草稿、
+ * 不出现小编辑框）；行尾悬浮「编辑」钮是**显式编辑入口**，走
+ * `openWorkspaceFileForEdit`（共享编辑通道）进完整编辑。
+ *
+ * 点文件后折叠右侧栏整列（0fda7a7）：预览落在会话主区域，收起右侧栏让预览可见；
+ * 用户需要树时再手动展开。
  *
  * 两棵树的「当前编辑文件」共用同一份真相源（`current-editing-path`），改一边
  * 另一边跟着变。
  */
-import { createElement, useState } from 'react'
+import { createElement } from 'react'
 import { useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { LazyFileTree } from './file-tree-lazy.tsx'
-import { openWorkspaceFileForEdit, type WorkspaceOpenFace } from './workspace-open.ts'
+import { openWorkspaceFileForEdit, openWorkspaceFileForPreview, type WorkspaceOpenFace } from './workspace-open.ts'
 import { currentEditingPath } from './current-editing-path.ts'
 import { checkedFiles, toolsNotice } from './checked-files.ts'
 import { fallbackT } from './locales.ts'
@@ -69,7 +73,7 @@ export interface SidebarFilesBodyProps {
   readonly currentSession?: { get: () => string | undefined; subscribe: (listener: () => void) => () => void }
   /**
    * 宿主右侧栏服务（点文件后折叠整列用）。只取 isExpanded / toggleExpanded 两个方法；
-   * 缺席时（测试或宿主未注入）点文件照常开编辑卡，不折叠。
+   * 缺席时（测试或宿主未注入）点文件照常开预览，不折叠。
    */
   readonly sidebarRight?: { isExpanded: () => boolean; toggleExpanded: () => unknown }
 }
@@ -107,9 +111,10 @@ function useCurrentSessionId(currentSession: { get: () => string | undefined; su
 /**
  * 右侧栏 files tab 正文：一棵懒加载文件树。
  *
- * 点文件行 = 打开会话区编辑卡（不是开预览）；多选框勾上把 `@路径` 写进输入框；
- * 行尾悬浮「编辑」钮 = 同一份打开编辑卡通道；右键菜单复用会话区树同一套
- * （`contextMenus` 服务 + `openFileMenu`，复制路径 / 在本机显示）。
+ * 点文件行 / 键盘 Enter = **预览优先**：在会话主区域开只读预览标签；多选框勾上
+ * 把 `@路径` 写进输入框；行尾悬浮「编辑」钮 = 显式编辑通道（`openWorkspaceFileForEdit`）；
+ * 右键菜单复用会话区树同一套（`contextMenus` 服务 + `openFileMenu`，复制路径 /
+ * 在本机显示）。
  *
  * `remote` / `readers` 由注册闭包注入（与会话区树同一份 `ctx.get('remote')`），
  * 不依赖宿主 keyed slot 的 `ownerProps`——宿主 `renderSlot(seat, {}, ...)` 的
@@ -140,40 +145,25 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   const face: WorkspaceOpenFace | undefined = remote !== undefined && readers !== undefined
     ? { remote, readers }
     : undefined
-  // TODO 诊断：定位完删除
-  const [diagInfo, setDiagInfo] = useState<string[]>(() => {
-    const sb = props.sidebarRight
-    return [
-      `sidebarRight: ${sb === undefined ? 'undefined' : typeof sb}`,
-      `keys: ${sb === undefined ? 'N/A' : JSON.stringify(Object.keys(sb))}`,
-      `isExpanded类型: ${sb === undefined ? 'N/A' : typeof (sb as any).isExpanded}`,
-      `toggleExpanded类型: ${sb === undefined ? 'N/A' : typeof (sb as any).toggleExpanded}`,
-    ]
-  })
-  const openEdit = (target: string): void => {
-    // TODO 诊断：定位完删除
-    const sb = props.sidebarRight
-    const isExpFn = sb !== undefined && typeof (sb as any).isExpanded === 'function'
-    const isExpResult = isExpFn ? (sb as any).isExpanded() : 'N/A'
-    const diag = [
-      `[openEdit] sessionId=${sessionId}, target=${target}`,
-      `sidebarRight: ${sb === undefined ? 'undefined' : typeof sb}`,
-      `keys: ${sb === undefined ? 'N/A' : JSON.stringify(Object.keys(sb))}`,
-      `isExpanded: ${isExpFn ? 'function' : typeof (sb as any)?.isExpanded}`,
-      `isExpanded() = ${isExpResult}`,
-      `将执行toggle: ${isExpFn && isExpResult === true}`,
-    ]
-    setDiagInfo(diag)
-    console.log('[chat-power diagnose] openEdit:', ...diag)
-    // --- 诊断结束 ---
-    if (sessionId === '' || face === undefined) return
-    openWorkspaceFileForEdit(face, sessionId, target)
-    // 点文件后折叠右侧栏整列，中栏会话区变宽（用户需时再手动展开）。
-    // 先判 isExpanded 再 toggle，避免 toggle 反向展开。sidebarRight 缺席时静默跳过。
+  // 点文件后折叠右侧栏整列，会话主区域（预览/编辑落点）变宽。先判 isExpanded
+  // 再 toggle，避免 toggle 反向展开。sidebarRight 缺席时静默跳过。
+  const collapseSidebar = (): void => {
     const sidebar = props.sidebarRight
     if (sidebar !== undefined && typeof sidebar.isExpanded === 'function' && typeof sidebar.toggleExpanded === 'function') {
-      try { if (sidebar.isExpanded()) sidebar.toggleExpanded() } catch { /* 折叠失败不阻塞编辑卡 */ }
+      try { if (sidebar.isExpanded()) sidebar.toggleExpanded() } catch { /* 折叠失败不阻塞预览 */ }
     }
+  }
+  // 行点击 / 键盘 Enter：预览优先（会话主区域只读预览，不建编辑标签、不碰输入框）。
+  const openPreview = (target: string): void => {
+    if (sessionId === '' || face === undefined) return
+    openWorkspaceFileForPreview(sessionId, target)
+    collapseSidebar()
+  }
+  // 行尾悬浮「编辑」钮：显式编辑入口，直接进完整编辑（共享编辑通道）。
+  const openEdit = (target: string): void => {
+    if (sessionId === '' || face === undefined) return
+    openWorkspaceFileForEdit(face, sessionId, target)
+    collapseSidebar()
   }
   // 右键菜单：与会话区树同一套（复制路径 / 在本机显示）。菜单由宿主渲染，
   // 我们只注册自己的动作（conversation-tools 里已注册到同一 contextMenus 服务、
@@ -202,7 +192,6 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   if (sessionId === '' || remote === undefined || readers === undefined) {
     return createElement('p', { role: 'alert' }, fallbackT('sidebarFiles.failed'))
   }
-  // TODO 诊断：定位完删除
   const tree = createElement(LazyFileTree, {
     sessionId,
     remote,
@@ -210,7 +199,8 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
     currentPath,
     rootPath: props.sessionRootOf(sessionId),
     onContextMenu: openFileMenu,
-    onOpenFile: openEdit,
+    // 行点击 / 键盘 Enter → 预览优先；悬浮「编辑」钮 → 显式编辑。
+    onOpenFile: openPreview,
     // 多选框 + 悬浮编辑做进组件内部：右侧栏树不在 `data-chat-tools-session`
     // 容器内，DOM 覆盖层（file-tree-augment）会落空。
     controls: {
@@ -230,18 +220,7 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
       },
     },
   })
-  return createElement('div', null,
-    // TODO 诊断：定位完删除——在右侧栏树顶部显示诊断信息
-    createElement('pre', {
-      style: {
-        padding: '8px', margin: '4px', fontSize: '11px', lineHeight: '1.4',
-        background: '#1a1a2e', color: '#e0e0e0', borderRadius: '4px',
-        whiteSpace: 'pre-wrap', wordBreak: 'break-all', border: '1px solid #444',
-      },
-      'data-diagnose': 'sidebar-collapse',
-    }, diagInfo.join('\n')),
-    tree,
-  )
+  return createElement('div', null, tree)
 }
 
 /** 注册右侧栏 files tab 类型与正文要用的最小宿主面（真实 ctx 满足它，测试桩也满足）。 */
@@ -272,7 +251,7 @@ export function registerSidebarFilesTab(ctx: SidebarFilesTabCtx): () => void {
   // workspaceFiles 不在其中（2026-11-26 现场：右侧栏树报「无法读取工作区文件列表」）。
   const remote = (): unknown => ctx.get('remote')
   const readers = createMarkdownTurnReaders(remote)
-  // 右侧栏折叠服务（点文件后折叠整列用）；缺席时点文件照常开编辑卡，不折叠。
+  // 右侧栏折叠服务（点文件后折叠整列用）；缺席时点文件照常开预览，不折叠。
   const sidebarRight = ((): { isExpanded: () => boolean; toggleExpanded: () => unknown } | undefined => {
     try {
       const sb = ctx.get('sidebarRight') as

@@ -17,8 +17,9 @@ import {
 import { copyTextToClipboard } from './send-actions.ts'
 import { checkedFiles, toolsNotice } from './checked-files.ts'
 import { createReferenceApplier } from './composer-references.ts'
-import { openWorkspaceFileForEdit } from './workspace-open.ts'
-import { openComposerEdit } from './composer-edit-state.ts'
+import { openWorkspaceFileForEdit, openWorkspaceFileForPreview, setWorkspacePreviewPin } from './workspace-open.ts'
+import { closeComposerEdit, getComposerEdit } from './composer-edit-state.ts'
+import { selectionEditLanding } from './editing-view.ts'
 import { saveWorkspaceText } from './workspace-save.ts'
 import { startSendWatch, USER_NODE_SELECTOR } from './send-watch.ts'
 import { notifySent } from './send-signal.ts'
@@ -53,6 +54,16 @@ export function registerConversationTools(ctx: any) {
   if (typeof ctx.inject !== 'function') return
   const adapter = createToolsAdapter(ctx)
   const readers = createMarkdownTurnReaders(() => ctx.get('remote'))
+  // 预览通道的资源钉住：预览标签不可见期间资源流也保活。resources 服务缺席
+  // （未声明/未注册）时降级为不钉——正文挂载后自会订阅，只是切走再回来要重载。
+  try {
+    const resources = ctx.get('resources') as { pin?: (address: string, signal: AbortSignal) => unknown } | undefined
+    if (resources !== null && typeof resources === 'object' && typeof resources.pin === 'function') {
+      setWorkspacePreviewPin((address, signal) => {
+        try { resources.pin!(address, signal) } catch { /* 钉不住不挡预览 */ }
+      })
+    }
+  } catch { /* resources 服务不可读：同上降级 */ }
   const docs = new Map<string, { name: string; text: string; seq: number }>()
   const currentId = () => ctx.get('uiSession')?.adapter.current.getSnapshot().key as string | undefined
   // 退出文件编辑：丢弃草稿（暂存文本移除、草稿标记清除），再关标签。
@@ -79,8 +90,10 @@ export function registerConversationTools(ctx: any) {
       return document.execCommand('insertText', false, text)
     },
   })
-  // 文件行编辑（与右侧栏 files tab 共用同一条落点通道）：
-  // 读整篇 → 打开本机文件卡编辑标签。实现在 workspace-open.ts。
+  // **显式编辑**入口的统一编辑通道（文件树悬浮编辑钮、预览中的「编辑」钮）：
+  // 读整篇 → 打开 file-edit 标签 + 编辑卡。实现在 workspace-open.ts。
+  // 普通打开（树行点击、文档链接、改动卡、edit-workspace 事件）走预览通道
+  // `openWorkspaceFileForPreview`，不进编辑。
   const openWorkspaceEditor = (sessionId: string, path: string): void =>
     openWorkspaceFileForEdit({ remote: () => ctx.get('remote'), readers }, sessionId, path)
   // 会话的工作目录（根路径显示用）：会话头的 cwd，缺席时退回沙箱根。
@@ -368,6 +381,13 @@ export function registerConversationTools(ctx: any) {
     },
     closeTab: (id, tabId) => {
       const tab = toolsState.get(id).tabs.find(t => t.id === tabId)
+      // 文件编辑标签：先关编辑事务（还原输入框草稿、还回落点），事务的 onClose
+      // 再关标签本身；事务已不在（残余空壳）才直接关标签。
+      if (tab !== undefined && tab.kind === 'file-edit') {
+        if (getComposerEdit(tabId) !== undefined) closeComposerEdit(tabId, 'cancel')
+        else adapter.close(id, tabId)
+        return
+      }
       if (tab !== undefined && (tab.kind === 'local' || tab.kind === 'text')) { closeDocument(id, tabId); return }
       adapter.close(id, tabId)
     },
@@ -400,21 +420,25 @@ export function registerConversationTools(ctx: any) {
   // 认 `data-chat-tools-session` 容器，不会命中右侧栏树（右侧栏树的多选框与
   // 悬浮编辑已做进 LazyFileTree 组件内部，见 file-tree-lazy.tsx 的说明）。
   ctx.effect(() => attachFilesTreeAugment(augmentHandlers), 'chat-power: files tree augment')
-  // 回答块里的文档链接：改为在会话区打开，不再跳右侧栏。认领规则见
-  // answer-link-intercept.ts（宿主文件链接按钮 / markdown 相对路径链接 /
-  // 文档卡片三种形态），范围是「回答内容」——宿主回答行是插件那个「每轮一框」
-  // 的兄弟节点（框只承载标题），先前限定在框内等于这项功能从未生效。
-  ctx.effect(() => installAnswerLinkInterception((sessionId, path) => { openWorkspaceEditor(sessionId, path) }), 'chat-power: answer link open')
+  // 回答块里的文档链接：改为在会话主区域**只读预览**打开，不再跳右侧栏、
+  // 不进编辑。认领规则见 answer-link-intercept.ts（宿主文件链接按钮 /
+  // markdown 相对路径链接 / 文档卡片三种形态），范围是「回答内容」——宿主回答行
+  // 是插件那个「每轮一框」的兄弟节点（框只承载标题），先前限定在框内等于
+  // 这项功能从未生效。
+  ctx.effect(() => installAnswerLinkInterception((sessionId, path) => { openWorkspaceFileForPreview(sessionId, path) }), 'chat-power: answer link open')
   // 宿主每轮末尾那张「改动文件卡」（已编辑的文件）：点它原本开右侧栏的 review
-  // 对比，改成在会话区打开——会话区里已有等价的文件列表与编辑入口。
+  // 对比，改成在会话主区域**只读预览**打开——会话区里已有等价的文件列表；
+  // 显式编辑仍走各入口自己的「编辑」钮。
   ctx.effect(() => installChangedFilesInterception({
-    open: (sessionId, path) => { openWorkspaceEditor(sessionId, path) },
+    open: (sessionId, path) => { openWorkspaceFileForPreview(sessionId, path) },
     rootOf: sessionRootPath,
   }), 'chat-power: changed files open in chat')
+  // `chat-power:edit-workspace` 事件是普通打开入口（历史命名带 edit，语义已改为
+  // 预览优先）：在会话主区域开只读预览，不进编辑。
   ctx.effect(() => {
     const edit = (event: Event) => {
       const detail = (event as CustomEvent).detail
-      if (typeof detail?.sessionId === 'string' && typeof detail?.path === 'string') openWorkspaceEditor(detail.sessionId, detail.path)
+      if (typeof detail?.sessionId === 'string' && typeof detail?.path === 'string') openWorkspaceFileForPreview(detail.sessionId, detail.path)
     }
     window.addEventListener('chat-power:edit-workspace', edit)
     return () => window.removeEventListener('chat-power:edit-workspace', edit)
@@ -445,15 +469,16 @@ export function registerConversationTools(ctx: any) {
       },
     })
   }, 'chat-power: files tree context menu')
-  // 选区编辑卡打开时：若正处于编辑标签（输入框隐藏 ✓），切回聊天，
-  // 让输入框恢复、选区卡锚回输入框上方（否则卡片会掉到输入框下面）。
+  // 选区编辑卡打开时：活动标签是其它工具标签就切回聊天，让输入框恢复、选区卡
+  // 锚回输入框上方。**file-edit 活动时不切**——那条广播也是文件编辑事务打开时
+  // 发的，此时活动标签就是刚开的 file-edit，切回会把完整编辑卡塌成小草稿框
+  // （判定见 editing-view.ts 的 selectionEditLanding）。
   ctx.effect(() => {
     if (typeof window === 'undefined') return () => {}
     const onOpen = (event: Event): void => {
       const sessionId = (event as CustomEvent).detail?.sessionId
       if (typeof sessionId !== 'string' || sessionId === '') return
-      const s = toolsState.get(sessionId)
-      if (s.tabs.some(tab => tab.id === s.active && tab.kind !== 'chat')) toolsState.activateChat(sessionId)
+      selectionEditLanding(toolsState, sessionId)
     }
     window.addEventListener('chat-power:selection-edit-open', onOpen)
     return () => { window.removeEventListener('chat-power:selection-edit-open', onOpen) }
