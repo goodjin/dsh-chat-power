@@ -13,7 +13,7 @@
  * 两棵树的「当前编辑文件」共用同一份真相源（`current-editing-path`），改一边
  * 另一边跟着变。
  */
-import { createElement } from 'react'
+import { createElement, useState } from 'react'
 import { useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { LazyFileTree } from './file-tree-lazy.tsx'
@@ -140,7 +140,32 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   const face: WorkspaceOpenFace | undefined = remote !== undefined && readers !== undefined
     ? { remote, readers }
     : undefined
+  // TODO 诊断：定位完删除
+  const [diagInfo, setDiagInfo] = useState<string[]>(() => {
+    const sb = props.sidebarRight
+    return [
+      `sidebarRight: ${sb === undefined ? 'undefined' : typeof sb}`,
+      `keys: ${sb === undefined ? 'N/A' : JSON.stringify(Object.keys(sb))}`,
+      `isExpanded类型: ${sb === undefined ? 'N/A' : typeof (sb as any).isExpanded}`,
+      `toggleExpanded类型: ${sb === undefined ? 'N/A' : typeof (sb as any).toggleExpanded}`,
+    ]
+  })
   const openEdit = (target: string): void => {
+    // TODO 诊断：定位完删除
+    const sb = props.sidebarRight
+    const isExpFn = sb !== undefined && typeof (sb as any).isExpanded === 'function'
+    const isExpResult = isExpFn ? (sb as any).isExpanded() : 'N/A'
+    const diag = [
+      `[openEdit] sessionId=${sessionId}, target=${target}`,
+      `sidebarRight: ${sb === undefined ? 'undefined' : typeof sb}`,
+      `keys: ${sb === undefined ? 'N/A' : JSON.stringify(Object.keys(sb))}`,
+      `isExpanded: ${isExpFn ? 'function' : typeof (sb as any)?.isExpanded}`,
+      `isExpanded() = ${isExpResult}`,
+      `将执行toggle: ${isExpFn && isExpResult === true}`,
+    ]
+    setDiagInfo(diag)
+    console.log('[chat-power diagnose] openEdit:', ...diag)
+    // --- 诊断结束 ---
     if (sessionId === '' || face === undefined) return
     openWorkspaceFileForEdit(face, sessionId, target)
     // 点文件后折叠右侧栏整列，中栏会话区变宽（用户需时再手动展开）。
@@ -177,7 +202,8 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
   if (sessionId === '' || remote === undefined || readers === undefined) {
     return createElement('p', { role: 'alert' }, fallbackT('sidebarFiles.failed'))
   }
-  return createElement(LazyFileTree, {
+  // TODO 诊断：定位完删除
+  const tree = createElement(LazyFileTree, {
     sessionId,
     remote,
     t: fallbackT,
@@ -204,6 +230,18 @@ export function SidebarFilesBody(props: SidebarFilesBodyProps): ReactNode {
       },
     },
   })
+  return createElement('div', null,
+    // TODO 诊断：定位完删除——在右侧栏树顶部显示诊断信息
+    createElement('pre', {
+      style: {
+        padding: '8px', margin: '4px', fontSize: '11px', lineHeight: '1.4',
+        background: '#1a1a2e', color: '#e0e0e0', borderRadius: '4px',
+        whiteSpace: 'pre-wrap', wordBreak: 'break-all', border: '1px solid #444',
+      },
+      'data-diagnose': 'sidebar-collapse',
+    }, diagInfo.join('\n')),
+    tree,
+  )
 }
 
 /** 注册右侧栏 files tab 类型与正文要用的最小宿主面（真实 ctx 满足它，测试桩也满足）。 */
