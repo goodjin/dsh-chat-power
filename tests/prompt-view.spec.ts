@@ -19,12 +19,9 @@ function fakeFetch(routes: Record<string, { status?: number; body: unknown }>) {
 }
 
 describe('提示词视图', () => {
-  it('注册成宿主会话视图，id 带包名前缀（不与 router 的提示词视图撞名）', () => {
-    const view = source('../src/prompt-view.tsx')
-    expect(view).toContain('conversation.view')
-    expect(view).toContain('chat-power-prompt')
+  it('不再注册成宿主会话视图（「提示词」标签已移除）', () => {
     const tools = source('../src/conversation-tools.tsx')
-    expect(tools).toContain('registerPromptView')
+    expect(tools).not.toContain('registerPromptView')
   })
 
   it('router/worker 会话可编辑：路由会话与 worker 标签都算', async () => {

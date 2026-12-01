@@ -15,7 +15,6 @@ import {
   type ContextMenusLike, type WorkspaceFileTarget,
 } from './file-tree-menu.ts'
 import { copyTextToClipboard } from './send-actions.ts'
-import { registerPromptView } from './prompt-view.tsx'
 import { checkedFiles, toolsNotice } from './checked-files.ts'
 import { createReferenceApplier } from './composer-references.ts'
 import { openWorkspaceFileForEdit } from './workspace-open.ts'
@@ -401,8 +400,6 @@ export function registerConversationTools(ctx: any) {
   // 认 `data-chat-tools-session` 容器，不会命中右侧栏树（右侧栏树的多选框与
   // 悬浮编辑已做进 LazyFileTree 组件内部，见 file-tree-lazy.tsx 的说明）。
   ctx.effect(() => attachFilesTreeAugment(augmentHandlers), 'chat-power: files tree augment')
-  // 「提示词」视图：查看/编辑当前会话的系统提示词（router/worker 可编辑，普通会话只读）。
-  ctx.effect(() => registerPromptView(ctx), 'chat-power: prompt view')
   // 回答块里的文档链接：改为在会话区打开，不再跳右侧栏。认领规则见
   // answer-link-intercept.ts（宿主文件链接按钮 / markdown 相对路径链接 /
   // 文档卡片三种形态），范围是「回答内容」——宿主回答行是插件那个「每轮一框」
