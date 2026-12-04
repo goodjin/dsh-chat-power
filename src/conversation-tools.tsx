@@ -433,6 +433,9 @@ export function registerConversationTools(ctx: any) {
         terminal: fallbackT('tools.terminal'),
       },
       openFiles: fallbackT('tools.openFiles'),
+      // 读屏用的运行状态（小圆点是装饰，读屏靠这句）。
+      running: fallbackT('tools.running'),
+      finished: fallbackT('tools.finished'),
     },
     icons: TOOL_ENTRY_ICONS,
   }), 'chat-power: tools tab row')

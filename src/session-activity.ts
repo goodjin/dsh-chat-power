@@ -57,39 +57,59 @@ export class SessionActivity {
 /** 全局单例：标签行与输入框共用这一份活跃状态。 */
 export const sessionActivity = new SessionActivity()
 
+/** 轮询间隔（毫秒）：binding 还没挂上、或订阅漏了事件时靠它收敛。 */
+export const RUNNING_POLL_MS = 500
+
 /**
  * 盯住某个会话的 running 字段。
  *
- * 开始与结束都来自这一份订阅：跑起来时宿主把 `running` 置真，跑完置假，
+ * 开始与结束都来自**同一份快照**：跑起来时宿主把 `running` 置真，跑完置假，
  * 两者在同一个快照里翻转——不会出现「开始了却收不到结束」的常亮。
+ *
+ * 另有一层保险：会话绑定是**活的**（切会话、宿主重建绑定都会换一个新的绑定
+ * 对象），订阅只挂在当时那一个上。所以这里定期重新解析绑定：绑定换了就换订
+ * 阅，绑定还没挂上就继续等——「初次挂载拿不到」不再是一次性的失联，running
+ * 也不会停在 true（2026-12-04 复核 S3）。
  *
  * @param sessions - 宿主会话服务面。
  * @param sessionId - 会话 id。
  * @param activity - 活跃状态存储。
+ * @param options - 轮询间隔（默认 {@link RUNNING_POLL_MS}）。
  * @returns 退订函数（退订即清掉该会话的活跃标记）。
  */
 export function watchSessionRunning(
   sessions: SessionsFace,
   sessionId: string,
   activity: SessionActivity,
+  options?: { readonly pollMs?: number },
 ): () => void {
+  const pollMs = options?.pollMs ?? RUNNING_POLL_MS
   let binding: SessionBindingFace | undefined
-  try { binding = sessions.binding(sessionId) } catch { binding = undefined }
-  const face = binding?.session
-  if (face === undefined) {
-    activity.setRunning(sessionId, false)
-    return () => {}
-  }
+  let off: (() => void) | undefined
   const read = (): void => {
     let running = false
-    try { running = face.getSnapshot()?.running === true } catch { running = false }
+    try { running = binding?.session?.getSnapshot()?.running === true } catch { running = false }
     activity.setRunning(sessionId, running)
   }
-  read()
-  let off = (): void => {}
-  try { off = face.subscribe(read) } catch { off = () => {} }
+  const resolve = (): void => {
+    let next: SessionBindingFace | undefined
+    try { next = sessions.binding(sessionId) } catch { next = undefined }
+    if (next !== binding) {
+      off?.()
+      off = undefined
+      binding = next
+      const face = binding?.session
+      if (face !== undefined) {
+        try { off = face.subscribe(read) } catch { off = undefined }
+      }
+    }
+    read()
+  }
+  resolve()
+  const timer = setInterval(resolve, pollMs)
   return () => {
-    off()
+    clearInterval(timer)
+    off?.()
     activity.setRunning(sessionId, false)
   }
 }

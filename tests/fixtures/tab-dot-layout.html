@@ -1,0 +1,152 @@
+<!doctype html>
+<!--
+  会话活跃小圆点的**布局**量测台（2026-12-04 复核 B1）。
+
+  这里照抄宿主 app.asar 里 `dsh-client-ui-conversation` 的 ConversationRoot 样式
+  （`.tab` 与 `.tabLabel` 两条规则），再把本包的圆点样式接上，量三件事：
+
+  1. 标签按钮裸着时多高（基线）；
+  2. 圆点作为标签正文的**兄弟**插在前面时多高（错误做法：正文是 display:block，
+     圆点会另起一行匿名块，按钮被撑高、圆点跑到文字上方）；
+  3. 圆点插进**装着文字的那一层里面**时多高（正确做法：与文字同一个行盒，
+     行高不变、选中下划线的位置也不动）。
+
+  量完把结果写进 #result，测试用无头 Chrome 的 --dump-dom 取回。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>会话标签小圆点布局量测</title>
+<style>
+/* ---- 宿主样式（照抄 app.asar 的 ConversationRoot.module.css） ---- */
+.host-tab {
+  --dsh-tab-hit-inline: 10px;
+  box-sizing: border-box;
+  min-height: 35px;
+  margin: -10px calc(-1 * var(--dsh-tab-hit-inline)) 0;
+  padding: 10px var(--dsh-tab-hit-inline) 9px;
+  color: #888;
+  cursor: pointer;
+  background: 0 0;
+  border: none;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  position: relative;
+}
+.host-tab::after {
+  content: "";
+  right: var(--dsh-tab-hit-inline);
+  bottom: -1px;
+  left: var(--dsh-tab-hit-inline);
+  background: 0 0;
+  border-radius: 2px;
+  height: 2px;
+  position: absolute;
+}
+.host-tab.is-active::after { background: #06f; }
+.host-tab-label {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 88px;
+  display: block;
+  overflow: hidden;
+}
+/* ---- 本包圆点样式（照抄 src/conversation-tools.module.css） ---- */
+[data-chat-tools-active-dot] {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #06f;
+  opacity: .4;
+  vertical-align: middle;
+}
+/* 读屏用的运行状态：视觉隐藏（不占位）。 */
+[data-chat-tools-active-status] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.row { display: flex; align-items: flex-start; gap: 32px; padding: 20px; }
+.case { width: 200px; }
+.case h2 { font: 12px/1.6 system-ui; color: #666; margin: 0 0 4px; }
+</style>
+</head>
+<body>
+<div class="row" id="cases"></div>
+<pre id="result">{}</pre>
+<script>
+const HOST_CSS = null
+function makeCase(id, title) {
+  const wrap = document.createElement('div')
+  wrap.className = 'case'
+  const heading = document.createElement('h2')
+  heading.textContent = title
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.setAttribute('role', 'tab')
+  button.className = 'host-tab is-active'
+  const label = document.createElement('span')
+  label.className = 'host-tab-label'
+  label.textContent = '对话'
+  button.appendChild(label)
+  const status = document.createElement('span')
+  status.setAttribute('data-chat-tools-active-status', '')
+  status.setAttribute('role', 'status')
+  status.setAttribute('aria-live', 'polite')
+  status.textContent = '会话运行中'
+  wrap.append(heading, button, status)
+  document.getElementById('cases').appendChild(wrap)
+  return { button, label }
+}
+function makeDot() {
+  const dot = document.createElement('span')
+  dot.setAttribute('data-chat-tools-active-dot', '')
+  dot.setAttribute('aria-hidden', 'true')
+  return dot
+}
+function measure(button, label) {
+  const buttonRect = button.getBoundingClientRect()
+  const labelRect = label.getBoundingClientRect()
+  const dot = button.querySelector('[data-chat-tools-active-dot]')
+  const dotRect = dot === null ? null : dot.getBoundingClientRect()
+  const after = getComputedStyle(button, '::after')
+  return {
+    buttonHeight: Math.round(buttonRect.height * 100) / 100,
+    buttonWidth: Math.round(buttonRect.width * 100) / 100,
+    labelHeight: Math.round(labelRect.height * 100) / 100,
+    labelTop: Math.round(labelRect.top * 100) / 100,
+    labelBottom: Math.round(labelRect.bottom * 100) / 100,
+    dotTop: dotRect === null ? null : Math.round(dotRect.top * 100) / 100,
+    dotBottom: dotRect === null ? null : Math.round(dotRect.bottom * 100) / 100,
+    dotLeft: dotRect === null ? null : Math.round(dotRect.left * 100) / 100,
+    dotRight: dotRect === null ? null : Math.round(dotRect.right * 100) / 100,
+    labelLeft: Math.round(labelRect.left * 100) / 100,
+    underlineBottom: after.bottom,
+    underlineHeight: after.height,
+  }
+}
+const baseline = makeCase('baseline', '基线：没有圆点')
+const sibling = makeCase('sibling', '圆点作为正文的兄弟（错误做法）')
+const inside = makeCase('inside', '圆点插进装文字的那一层（正确做法）')
+// 错误做法：圆点插在标签正文 span 之前（span 是 display:block，会多出一行匿名块）
+sibling.button.insertBefore(makeDot(), sibling.label)
+// 正确做法：圆点插进正文 span 里面、文字节点之前
+inside.label.insertBefore(makeDot(), inside.label.firstChild)
+const result = {
+  baseline: measure(baseline.button, baseline.label),
+  sibling: measure(sibling.button, sibling.label),
+  inside: measure(inside.button, inside.label),
+}
+document.getElementById('result').textContent = JSON.stringify(result)
+</script>
+</body>
+</html>

@@ -76,6 +76,7 @@ export type ChatPowerLocaleKey =
   | 'turnFold.filesTab' | 'turnFold.showMore'
   | 'turnFold.collapseAria' | 'turnFold.expandAria'
   | 'tools.chat' | 'tools.files' | 'tools.browser' | 'tools.terminal'
+  | 'tools.running' | 'tools.finished'
   | 'tools.openLocalFile' | 'settings.title' | 'settings.linkOpenDefault' | 'settings.linkOpenRight' | 'settings.linkOpenBrowser'
   | 'fileTree.reference' | 'fileTree.editCopy' | 'fileTree.loadMore' | 'tools.openFiles'
   | 'promptView.title' | 'fileTree.empty' | 'fileTree.refresh'
@@ -229,6 +230,8 @@ export const zh: Record<ChatPowerLocaleKey, string> = {
   'turnFold.showMore': '展示更多（余 {count} 条）',
   'turnFold.expandAria': '展开这一轮',
   'tools.chat': '会话',
+  'tools.running': '会话运行中',
+  'tools.finished': '会话已结束',
   'tools.files': '工作区文件',
   'tools.browser': '浏览器',
   'tools.terminal': '终端',
@@ -400,6 +403,8 @@ export const en: Record<ChatPowerLocaleKey, string> = {
   'turnFold.showMore': 'Show more ({count} left)',
   'turnFold.expandAria': 'Expand this turn',
   'tools.chat': 'Chat',
+  'tools.running': 'Session running',
+  'tools.finished': 'Session finished',
   'tools.files': 'Workspace files',
   'tools.browser': 'Browser',
   'tools.terminal': 'Terminal',
