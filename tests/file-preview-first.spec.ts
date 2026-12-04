@@ -26,6 +26,7 @@ import { closeComposerEdit, getComposerEdit } from '../src/composer-edit-state.t
 import { CHAT_TAB_ID, toolsState } from '../src/tools-state.ts'
 import { sessionFileAddressOf } from '../src/file-address.ts'
 import { selectionEditLanding } from '../src/editing-view.ts'
+import { onComposerSend } from '../src/composer-send.ts'
 
 function source(path: string): string {
   return readFileSync(join(dirname(fileURLToPath(import.meta.url)), path), 'utf8')
@@ -171,19 +172,19 @@ describe('显式编辑通道与退出落点', () => {
   })
 })
 
-describe('预览打开期间发送落会话（决策 5 回归钉子）', () => {
-  it('预览打开 → 发送（send-watch onSend → activateChat）：活动切回会话，text 预览标签保留', () => {
+describe('预览打开期间发送（2026-12-04 起：输入框提交不切标签）', () => {
+  it('预览打开 → 输入框提交新任务：活动标签不变（仍停在预览），text 预览标签保留', () => {
     const sid = 'ff-send-landing'
     toolsState.seed(sid, true)
     // 普通入口点开预览（会话主区域 text 标签激活）。
     openWorkspaceFileForPreview(sid, 'docs/readme.md')
     const previewTab = toolsState.get(sid).tabs.find(t => t.kind === 'text')!
     expect(toolsState.get(sid).active).toBe(previewTab.id)
-    // 发送侦测的落点动作即这一下（conversation-tools startSendWatch 的 onSend
-    // → toolsState.activateChat）：activateChat 只切活动，不关兄弟标签。
-    toolsState.activateChat(sid)
+    // 输入框提交新任务：只清勾选引用 + 广播发送信号，**不切标签**。
+    onComposerSend(sid)
     const after = toolsState.get(sid)
-    expect(after.active).toBe(CHAT_TAB_ID)
+    expect(after.active).toBe(previewTab.id)
+    expect(after.active).not.toBe(CHAT_TAB_ID)
     // 预览标签仍开着（用户发完消息点回去，预览还在）。
     expect(after.tabs.some(t => t.id === previewTab.id && t.kind === 'text')).toBe(true)
     toolsState.dispose()

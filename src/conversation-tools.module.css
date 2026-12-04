@@ -254,3 +254,26 @@
   max-width: var(--dsh-chat-content-width, 748px);
   margin-inline: auto;
 }
+
+/* ===== 会话活跃小圆点 =====
+   会话在跑（宿主会话投影 running 为真）时，会话标签文字前挂一枚小圆点，
+   轻微呼吸；跑完即摘掉。圆点是纯装饰（aria-hidden），挂在标签按钮内部，
+   不接管标签本身——点它仍然就是点会话标签。 */
+[data-chat-tools-active-dot] {
+  flex: none;
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary, currentColor));
+  opacity: .4;
+  animation: chat-power-active-breathe 1.8s ease-in-out infinite;
+}
+@keyframes chat-power-active-breathe {
+  0%, 100% { opacity: .35; transform: scale(.85); }
+  50% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-chat-tools-active-dot] { animation: none; opacity: .9; }
+}

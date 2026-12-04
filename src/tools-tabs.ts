@@ -53,6 +53,14 @@ export const ROW_ATTR = 'data-chat-tools-row'
 export const LIVE_ATTR = 'data-chat-tools-live'
 /** 自建行的「对话」标签标记（仅宿主行缺席时才有；点它回到对话界面）。 */
 export const CHAT_BUTTON_ATTR = 'data-chat-tools-chat-button'
+/**
+ * 会话活跃时挂在会话标签文字前的那枚小圆点。
+ *
+ * 会话在跑（宿主会话投影 running 为真）时，会话标签前出现一枚轻微呼吸的圆点；
+ * 跑完即清除。圆点由本包插进标签按钮里（宿主那一行的标签是 React 渲染的，
+ * 标签正文由宿主画，所以这里只挂一个装饰性子节点，不接管标签本身）。
+ */
+export const ACTIVE_DOT_ATTR = 'data-chat-tools-active-dot'
 
 /** 会话视图种类：与 toolsState 的 kind 一致。 */
 export type ToolRowKind = 'browser' | 'terminal'
@@ -83,6 +91,16 @@ export interface ToolsRowHandlers {
   closeTab(sessionId: string, tabId: string): void
   /** 工具状态变化通知（toolsState.subscribe）。 */
   subscribe(listener: () => void): () => void
+  /** 这个会话是否正在跑（宿主会话投影的 running）；缺席按「不跑」处理。 */
+  isActive?(sessionId: string): boolean
+  /**
+   * 宿主「对话」视图标签的文案。
+   *
+   * 宿主那一行是 React 渲染的：标签按钮上没有视图 id，只有文案。靠文案认出
+   * 哪一枚是会话标签，文案取不到时退回「行里第一枚宿主标签」（对话视图排在
+   * 第一位）。
+   */
+  conversationLabel?(): string | undefined
   /** 文案由调用方注入，模块不写死语言。 */
   labels: { chat: string; kinds: Record<ToolRowKind, string>; openFiles: string }
   /** 每个入口的图标（SVG 源码）；没有就不画图标。 */
@@ -115,6 +133,14 @@ export interface RowElementLike {
    * 于是顺序被挤乱——要把组挪回末尾。
    */
   readonly lastElementChild?: RowElementLike | null
+  /**
+   * 真实 DOM 有 firstChild；测试假件可缺省。
+   *
+   * 活跃小圆点要挂在标签文字**前面**，所以要知道第一个子节点是谁。
+   */
+  readonly firstChild?: RowElementLike | null
+  /** 真实 DOM 有 textContent；测试假件可缺省（认标签靠文案）。 */
+  readonly textContent?: string | null
   ownerDocument?: RowDocumentLike
   /** 图标用 SVG 源码填进去（真实 DOM 有；测试假件可缺省）。 */
   innerHTML?: string
@@ -197,9 +223,62 @@ interface SyncSignature {
 }
 const lastSync = new WeakMap<RowElementLike, SyncSignature>()
 
-/** 快照签名：标签集合与激活态（重画与否的唯一依据）。 */
-function signatureOf(snapshot: ToolsRowSnapshot): string {
-  return `${snapshot.active ?? ''}|${snapshot.tabs.map(tab => `${tab.id}~${tab.kind}~${tab.title}`).join(',')}`
+/** 快照签名：标签集合、激活态与活跃提示（重画与否的唯一依据）。 */
+function signatureOf(snapshot: ToolsRowSnapshot, active: boolean): string {
+  return `${active ? 'live' : 'idle'}|${snapshot.active ?? ''}|${snapshot.tabs.map(tab => `${tab.id}~${tab.kind}~${tab.title}`).join(',')}`
+}
+
+/**
+ * 找出这一行里代表「会话」的那一枚标签。
+ *
+ * - 自建行（宿主行缺席）：是我们自己画的那枚「会话」钮（{@link CHAT_BUTTON_ATTR}）。
+ * - 宿主行：宿主渲染的对话标签。宿主那一行的标签按钮上没有视图 id，只有文案，
+ *   所以按宿主视图标签的文案认（取不到就取第一枚——对话视图排在最前）。
+ *   我们自己那组标签（带 {@link TAB_ATTR}）要排除掉。
+ */
+function conversationTabOf(row: RowElementLike, handlers: ToolsRowHandlers): RowElementLike | null {
+  const own = row.querySelector(`[${CHAT_BUTTON_ATTR}]`)
+  if (own !== null) return own
+  const candidates = [...row.querySelectorAll('button[role=tab]')].filter(button => !button.hasAttribute(TAB_ATTR))
+  if (candidates.length === 0) return null
+  const label = handlers.conversationLabel?.()
+  if (label !== undefined && label !== '') {
+    const matched = candidates.find(button => (button.textContent ?? '').trim() === label)
+    if (matched !== undefined) return matched
+  }
+  return candidates[0] ?? null
+}
+
+/** 会话标签上此刻有没有活跃小圆点。 */
+function hasActiveDot(tab: RowElementLike | null): boolean {
+  if (tab === null) return false
+  return tab.querySelector(`[${ACTIVE_DOT_ATTR}]`) !== null
+}
+
+/**
+ * 按会话活跃状态挂/摘会话标签前的小圆点。
+ *
+ * 圆点挂在标签按钮的最前面（文字之前）；会话不跑了就摘掉。没有会话标签
+ * （宿主行与自建行都不在）时什么都不做。
+ */
+function applyActiveDot(
+  row: RowElementLike,
+  doc: RowDocumentLike,
+  handlers: ToolsRowHandlers,
+  active: boolean,
+): void {
+  const tab = conversationTabOf(row, handlers)
+  if (tab === null) return
+  const existing = tab.querySelector(`[${ACTIVE_DOT_ATTR}]`)
+  if (!active) {
+    existing?.remove()
+    return
+  }
+  if (existing !== null) return
+  const dot = doc.createElement('span')
+  dot.setAttribute(ACTIVE_DOT_ATTR, '')
+  dot.setAttribute('aria-hidden', 'true')
+  tab.insertBefore(dot, tab.firstChild ?? null)
 }
 
 /**
@@ -255,7 +334,9 @@ export function syncSessionToolsRow(root: RowElementLike, doc: RowDocumentLike, 
   // 触发自己的 MutationObserver 再次 sync——微任务互相排队、永不排空，一核
   // 打满且饿死定时器与调试器。签名比对必须先于**任何** DOM 写（setAttribute
   // 即使写同值也会产生变异记录）：快照没变、行没换、子节点齐全就原样返回。
-  const sig = signatureOf(snapshot)
+  // 活跃小圆点也算进签名：会话开始/结束跑完时状态变了，要重画一次。
+  const active = handlers.isActive?.(sessionId) === true
+  const sig = signatureOf(snapshot, active)
   // 组内子节点：跳转钮 + 两个种类入口各一枚 + 每个文件标签一个外壳（标题与关闭钮同框）。
   const expectedChildren = 3 + snapshot.tabs.filter(tab => !['chat', 'files', 'browser', 'terminal'].includes(tab.kind)).length
   const prev = lastSync.get(root)
@@ -263,7 +344,10 @@ export function syncSessionToolsRow(root: RowElementLike, doc: RowDocumentLike, 
   // 宿主那一行是 React 渲染的：它重渲染时可能把新标签插到我们前面，顺序就乱了。
   // 顺序不对也算「变了」——要重画并把组挪回末尾。
   const outOfOrder = groupForCheck !== null && row.lastElementChild !== undefined && row.lastElementChild !== groupForCheck
-  if (prev !== undefined && prev.sig === sig && prev.row === row && groupForCheck !== null && !outOfOrder && (groupForCheck.children?.length ?? -1) === expectedChildren) return row
+  // 小圆点是我们插进标签里的装饰节点：宿主重渲染会把它抹掉，所以「圆点该在却
+  // 不在」也算变了，要补回去。
+  const dotOk = hasActiveDot(conversationTabOf(row, handlers)) === active
+  if (prev !== undefined && prev.sig === sig && prev.row === row && groupForCheck !== null && !outOfOrder && (groupForCheck.children?.length ?? -1) === expectedChildren && dotOk) return row
   lastSync.set(root, { sig, row, children: expectedChildren })
   // 以下是重画路径：只在快照或行结构真的变了时走到。
   const activeTool = snapshot.tabs.find(tab => tab.kind !== 'chat' && isActive(snapshot, tab))
@@ -367,6 +451,8 @@ export function syncSessionToolsRow(root: RowElementLike, doc: RowDocumentLike, 
   }
   if (ownsChatButton) row.setAttribute('data-chat-tools-owns-chat', '')
   else row.removeAttribute('data-chat-tools-owns-chat')
+  // 会话活跃：会话标签文字前挂一枚轻微呼吸的小圆点；结束即摘掉。
+  applyActiveDot(row, doc, handlers, active)
   // 组要排在宿主自己的标签之后：宿主重渲染把新标签插到我们前面时，挪回末尾。
   // 挪动是一次 DOM 写（会喂给自己的观察者），但下一次同步顺序已对，护栏会原样返回。
   if (row.lastElementChild !== undefined && row.lastElementChild !== group) row.append(group)

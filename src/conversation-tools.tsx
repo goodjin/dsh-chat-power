@@ -22,7 +22,8 @@ import { closeComposerEdit, getComposerEdit } from './composer-edit-state.ts'
 import { selectionEditLanding } from './editing-view.ts'
 import { saveWorkspaceText } from './workspace-save.ts'
 import { startSendWatch, USER_NODE_SELECTOR } from './send-watch.ts'
-import { notifySent } from './send-signal.ts'
+import { onComposerSend } from './composer-send.ts'
+import { sessionActivity, watchSessionRunning, type SessionsFace } from './session-activity.ts'
 import { LOCAL_FILE_ACCEPT, LOCAL_FILE_MAX_BYTES, LocalFileComposerCard } from './local-file.tsx'
 import { createMarkdownTurnReaders } from './markdown-turn-sources.ts'
 import { installAnswerLinkInterception } from './answer-link-intercept.ts'
@@ -279,14 +280,20 @@ export function registerConversationTools(ctx: any) {
         root: () => content.querySelector('[data-conversation-scroll]'),
         isUserTurn: node => node.matches?.(USER_NODE_SELECTOR) === true || node.querySelector?.(USER_NODE_SELECTOR) !== null,
         onSend: () => {
-          toolsState.activateChat(id)
-          checkedFiles.clear(id)
-          // 大编辑区发完一轮让位给小框（输入框浮钮那边在等这个信号）。
-          notifySent(id)
+          // 输入框提交新任务：**不切标签**（用户可能正停在文件预览 / 浏览器 /
+          // 终端那一格）。文件编辑卡的发送走它自己的 onSent，仍自动切会话。
+          onComposerSend(id)
         },
       })
       return () => { teardown(); stopWatch() }
     }, [id, mounts])
+    // 会话活跃状态：宿主会话投影的 running（开始与结束来自同一份订阅，
+    // 不会出现「开始了却收不到结束」的常亮）。标签行据此给会话标签挂小圆点。
+    useEffect(() => {
+      if (!id) return
+      const sessions = ctx.get('sessions') as unknown as SessionsFace
+      return watchSessionRunning(sessions, id, sessionActivity)
+    }, [id])
     // 布局切换：工具标签激活时收起聊天消息（composer 留在下方），工具条带撑满；
     // 会话标签激活时恢复宿主布局。正文已挂在滚动层里，content 保持宿主 flex:1
     // 不动——塌缩它才会把标签行挤到正文下方。
@@ -363,6 +370,24 @@ export function registerConversationTools(ctx: any) {
     const info = adapter.tabInfo(props.sessionId, browserState.tab(page), visible && !!browserState.get().visible)
     return props.renderSlot(browserBodySlot, {}, { entryKey: definition.id, hookContext: () => info })
   }} />))
+  // 宿主「对话」视图标签的文案：标签行里认出哪一枚是会话标签靠它（宿主那一行
+  // 的标签按钮上没有视图 id，只有文案）。取不到就退回「行里第一枚」。
+  const hostConversationLabel = (): string | undefined => {
+    try {
+      const entries = ctx.slots?.entries?.('conversation.view') as
+        { options?: { id?: string; label?: unknown } }[] | undefined
+      for (const entry of entries ?? []) {
+        if (entry?.options?.id !== 'chat') continue
+        const label = entry.options.label
+        if (typeof label === 'string') return label
+        if (typeof label === 'function') {
+          const value = (label as () => unknown)()
+          return typeof value === 'string' ? value : undefined
+        }
+      }
+    } catch { /* 座位表读不到：退回按顺序取第一枚宿主标签 */ }
+    return undefined
+  }
   // 工具标签并入宿主「对话 / 轨迹」行：在宿主渲染出来的标签行上补挂自己的标签。
   // 文件树的唯一一份现在住右侧栏（本包注册 extension files 接管内置 kind），
   // 会话区只剩一枚「打开右侧文件树」的跳转钮——右侧栏被折叠/窄屏不可用时，
@@ -392,7 +417,15 @@ export function registerConversationTools(ctx: any) {
       if (tab !== undefined && (tab.kind === 'local' || tab.kind === 'text')) { closeDocument(id, tabId); return }
       adapter.close(id, tabId)
     },
-    subscribe: listener => toolsState.subscribe(listener),
+    // 标签行要跟着两处变化重画：标签状态（toolsState）与会话活跃（running）。
+    subscribe: listener => {
+      const offState = toolsState.subscribe(listener)
+      const offActivity = sessionActivity.subscribe(listener)
+      return () => { offState(); offActivity() }
+    },
+    // 会话活跃（宿主 running）：标签行据此在会话标签前挂一枚呼吸的小圆点。
+    isActive: sessionId => sessionActivity.isActive(sessionId),
+    conversationLabel: () => hostConversationLabel(),
     labels: {
       chat: fallbackT('tools.chat'),
       kinds: {
